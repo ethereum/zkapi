@@ -298,7 +298,7 @@ func TestGuidedDepositObservedSuccessMovesDirectlyToActivation(t *testing.T) {
 	if err := finishGuidedDeposit(context.Background(), f, initial, u, immediateWizardPoll); err != nil {
 		t.Fatal(err)
 	}
-	if len(u.progress) != 1 || u.progress[0] != "Deposit confirmed; activating your private balance." || u.active != "" || !strings.Contains(u.String(), "Deposit confirmed. Private inference balance activated.") || f.approveCalls != 0 || f.resumeCalls != 1 {
+	if len(u.progress) != 1 || !strings.Contains(u.progress[0], "Deposit confirmed; activating your private balance.") || u.active != "" || !strings.Contains(u.String(), "Deposit confirmed. Private inference balance activated.") || f.approveCalls != 0 || f.resumeCalls != 1 {
 		t.Fatal("observed success retained a finality wait or changed transaction recovery")
 	}
 }

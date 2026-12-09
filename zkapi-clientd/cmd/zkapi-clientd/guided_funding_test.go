@@ -204,7 +204,7 @@ func TestGuidedFundingNamesUnclaimedEscapePayoutsBeforeANewDeposit(t *testing.T)
 		output := u.String()
 		for _, message := range []string{current, earlier} {
 			shown := strings.Index(output, "Unclaimed escape payout: "+message)
-			if (shown >= 0) != credited || (credited && shown > strings.Index(output, "Ready to deposit")) {
+			if (shown >= 0) != credited || (credited && shown > strings.Index(output, "Your ETH has arrived.")) {
 				t.Fatalf("credited=%v: the reminder %q is missing or follows the deposit: %s", credited, message, output)
 			}
 		}
@@ -345,7 +345,7 @@ func TestGuidedFundingAffordableFeeIncreaseKeepsSingleEnter(t *testing.T) {
 			f := newWizardFixture()
 			u := &fundingWizardUI{confirmations: []bool{true}}
 			u.beforeContinue = func() {
-				if !strings.Contains(u.String(), "Network fees adjust automatically while the receiving balance covers this deposit and its fees.") {
+				if !strings.Contains(u.String(), "it adjusts automatically within that") {
 					t.Fatal("automatic fee adjustment was not explained before Enter")
 				}
 			}

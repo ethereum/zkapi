@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/big"
 	"net/http"
 	"strconv"
@@ -206,7 +207,7 @@ func guidedFunding(ctx context.Context, service guidedFundingService, usdText st
 			}
 			ui.Printf("Selected deposit: $%s (network fees are extra).\n", setupUSD(usd))
 		} else {
-			ui.Printf("Resuming the saved fixed deposit of %s ETH.\n", fundingUnits(strconv.FormatUint(state.Amount, 10), 9))
+			ui.Printf("Picking up your saved deposit of %s ETH.\n", shortETH(gweiToWei(state.Amount), false))
 			if usdText != "" {
 				ui.Printf("The --usd option applies only to a new deposit; the saved amount is preserved.\n")
 			}
@@ -349,10 +350,12 @@ func waitAndDeposit(ctx context.Context, service guidedFundingService, initial z
 	if _, err := paymentRequestURI(initial); err != nil {
 		return err
 	}
-	if _, automatic := ui.(automaticDepositUI); automatic {
-		ui.Printf("Fund your deposit address below. When the ETH arrives, serve opens your private balance. Ctrl+C keeps your progress.\n")
-	} else {
-		ui.Printf("Fund your deposit address below. When the ETH arrives you'll be asked to confirm. Ctrl+C keeps your progress.\n")
+	if initial.ShortfallWei != "0" {
+		if _, automatic := ui.(automaticDepositUI); automatic {
+			ui.Printf("Fund your deposit address below. When the ETH arrives, serve opens your private balance. Ctrl+C keeps your progress.\n")
+		} else {
+			ui.Printf("Fund your deposit address below. When the ETH arrives you'll be asked to confirm. Ctrl+C keeps your progress.\n")
+		}
 	}
 	if err := showSetupDeposit(ui, initial); err != nil {
 		return err
@@ -440,8 +443,9 @@ func waitAndDeposit(ctx context.Context, service guidedFundingService, initial z
 			}
 			if !approved {
 				clearSetupProgress(ui)
-				ui.Printf("Ready to deposit %s ETH. Current maximum network fee: %s ETH.\n", fundingUnits(quote.PrincipalWei, 18), fundingUnits(quote.FeeReserveWei, 18))
-				ui.Printf("Network fees adjust automatically while the receiving balance covers this deposit and its fees.\n")
+				ui.Printf("Your ETH has arrived.\n")
+				printCardTitle(ui, "Deposit "+shortETH(quote.PrincipalWei, false)+" ETH into your private balance")
+				printCardRow(ui, "Network fee", "at most "+feeETH(quote.FeeReserveWei)+" ETH, paid from what you sent; it adjusts automatically within that")
 				proceed, err := ui.Continue(ctx, "Press Enter to continue with this deposit, or type cancel")
 				if err != nil {
 					return err
@@ -583,26 +587,26 @@ func finishGuidedDeposit(ctx context.Context, service guidedFundingService, init
 				ui.Printf("Deposit confirmed. Private inference balance activated.\n")
 			case "confirming":
 				if state.DepositStage == "verifying" {
-					setupProgress(ui, "Deposit mined; waiting for the vault state to confirm it before activation.")
+					depositProgress(ui, "Deposit mined; waiting for the vault state to confirm it before activation.")
 				} else {
-					setupProgress(ui, "Deposit confirmed; activating your private balance.")
+					depositProgress(ui, "Deposit confirmed; activating your private balance.")
 				}
 			case "deposit_pending":
 				switch state.DepositStage {
 				case "activating":
-					setupProgress(ui, "Deposit confirmed; activating your private balance.")
+					depositProgress(ui, "Deposit confirmed; activating your private balance.")
 				case "fee_wait":
-					setupProgress(ui, "Current Ethereum fees exceed this transaction's signed fee cap. Waiting for fees to fall; retrying the same saved transaction.")
+					depositProgress(ui, "Current Ethereum fees exceed this transaction's signed fee cap. Waiting for fees to fall; retrying the same saved transaction.")
 				case "failed_finalizing":
-					setupProgress(ui, "Deposit receipt reports failure; waiting for Ethereum finality before an explicit retry is allowed.")
+					depositProgress(ui, "Deposit receipt reports failure; waiting for Ethereum finality before an explicit retry is allowed.")
 				case "finalizing":
 					// Older compatible daemons can still wait for successful
 					// receipt finality. Do not misreport that as a failed deposit.
-					setupProgress(ui, "Deposit mined; waiting for Ethereum finality.")
+					depositProgress(ui, "Deposit mined; waiting for Ethereum finality.")
 				case "pending":
-					setupProgress(ui, "Deposit transaction saved; waiting to be mined. Retrying the same transaction as needed.")
+					depositProgress(ui, "Deposit transaction saved; waiting to be mined. Retrying the same transaction as needed.")
 				default:
-					setupProgress(ui, "Waiting for deposit confirmation; checking the saved transaction.")
+					depositProgress(ui, "Waiting for deposit confirmation; checking the saved transaction.")
 				}
 			}
 			previous = progress
@@ -622,7 +626,7 @@ func finishGuidedDeposit(ctx context.Context, service guidedFundingService, init
 		next, err := service.Resume(ctx, initial.Amount)
 		if err != nil {
 			if !retrying {
-				setupProgress(ui, "Could not confirm deposit progress; retrying the saved transaction only.")
+				depositProgress(ui, "Could not confirm deposit progress; retrying the saved transaction only.")
 				retrying = true
 			}
 			// A failed response may have persisted a revert or completion.
@@ -638,4 +642,15 @@ func finishGuidedDeposit(ctx context.Context, service guidedFundingService, init
 		}
 		retrying, state = false, next
 	}
+}
+
+// depositProgress shows a deposit stage as a short checklist with the
+// spinner on the current step, like withdrawals:
+//
+//	✓  Approved
+//	/  Deposit mined; waiting for Ethereum finality.
+//	○  Private balance ready
+func depositProgress(ui setupPrompter, format string, args ...any) {
+	detail := fmt.Sprintf(format, args...)
+	setupProgress(ui, "%s", strings.Join([]string{"  ✓  Approved", "  " + progressSpinToken + "  " + detail, "  ○  Private balance ready"}, "\n"))
 }

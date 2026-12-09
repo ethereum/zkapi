@@ -309,7 +309,9 @@ func prepareStartConfig(ctx context.Context, dir string, options startOptions, u
 		if options.listen != "" && options.listen != c.Listen {
 			return c, errors.New("--listen differs from the saved configuration; reuse its address or choose a separate --config-dir")
 		}
-		ui.Printf("Using saved configuration.\n")
+		if !options.briefNetwork {
+			ui.Printf("Using saved configuration.\n")
+		}
 		return c, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
