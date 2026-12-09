@@ -148,7 +148,7 @@ func (p *terminalSetupPrompter) finishDisplayLocked() {
 		// details that could not fit in the live viewport.
 		if payment != "" {
 			width, _ := p.outputTerminalSize()
-			lines := setupPaymentLines(payment, max(1, width-1), 1<<20)
+			lines := setupPaymentLinesSized(payment, max(1, width-1), 1<<20, p.largeAddress())
 			_, _ = fmt.Fprintln(p.out, strings.Join(lines, "\n"))
 		}
 	}
@@ -162,7 +162,7 @@ func (p *terminalSetupPrompter) renderDisplayLocked() {
 	// Leave a spare column and row so neither autowrap nor a bottom-row newline
 	// can move the live region beyond the visible terminal.
 	columns, rows := max(1, width-1), max(1, height-1)
-	lines := setupPaymentLines(p.display.payment, columns, max(0, rows-3))
+	lines := setupPaymentLinesSized(p.display.payment, columns, max(0, rows-3), p.largeAddress())
 	if p.display.message != "" {
 		elapsed := int(time.Since(p.display.started).Seconds())
 		spinner := string("|/-\\"[p.display.frame%4])
@@ -203,6 +203,19 @@ func (p *terminalSetupPrompter) renderDisplayLocked() {
 // A QR must be displayed whole. On shorter/narrower terminals retain the text
 // payment request and address, and reveal the QR automatically after a resize.
 func setupPaymentLines(payment string, width, height int) []string {
+	return setupPaymentLinesSized(payment, width, height, false)
+}
+
+// largeAddress reports a terminal known to draw DEC double-height lines
+// (Apple Terminal). Elsewhere those sequences are ignored and the line would
+// simply print twice, so other terminals keep the bold single-size address.
+func (p *terminalSetupPrompter) largeAddress() bool {
+	return os.Getenv("TERM_PROGRAM") == "Apple_Terminal" && p.interactiveOutput()
+}
+
+// setupPaymentLinesSized is setupPaymentLines with an optional double-size
+// payment address: two rows (top and bottom halves), each twice as wide.
+func setupPaymentLinesSized(payment string, width, height int, large bool) []string {
 	if payment == "" || height == 0 {
 		return nil
 	}
@@ -220,7 +233,14 @@ func setupPaymentLines(payment string, width, height int) []string {
 		}
 		plain := setupPlainText(line)
 		if strings.HasPrefix(line, paymentEmphasis) && utf8.RuneCountInString(plain) <= width {
-			// Amount and address stay bold when they fit on one line.
+			// Amount and address stay bold when they fit on one line; the
+			// address is drawn double size where supported and it fits.
+			if large && fundingAddress(plain) && 2*utf8.RuneCountInString(plain) <= width {
+				big := []string{"\x1b#3" + line, "\x1b#4" + line}
+				full = append(full, big...)
+				compact = append(compact, big...)
+				continue
+			}
 			full = append(full, line)
 			compact = append(compact, line)
 			continue
