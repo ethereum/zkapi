@@ -345,8 +345,8 @@ func TestGuidedFundingAffordableFeeIncreaseKeepsSingleEnter(t *testing.T) {
 			f := newWizardFixture()
 			u := &fundingWizardUI{confirmations: []bool{true}}
 			u.beforeContinue = func() {
-				if !strings.Contains(u.String(), "it adjusts automatically within that") {
-					t.Fatal("automatic fee adjustment was not explained before Enter")
+				if !strings.Contains(u.String(), "Network fee  at most") {
+					t.Fatal("the maximum network fee was not shown before Enter")
 				}
 			}
 			f.quote = func(n int, amount, usd uint64) (zkapi.AddressPaymentQuote, error) {
