@@ -414,6 +414,9 @@ func waitAndWithdraw(ctx context.Context, service guidedWithdrawalService, initi
 			printCardTitle(ui, "Withdraw "+shortETH(gweiToWei(quote.Amount), false)+" ETH")
 			printCardRow(ui, "To", quote.Destination)
 			printCardRow(ui, "Network", fundingNetwork(quote.ChainID))
+			if leftover, ok := ctx.Value(withdrawLeftoverKey{}).(string); ok {
+				printCardRow(ui, "Also", shortETH(leftover, false)+" ETH left at your deposit address, sent right after")
+			}
 		}
 		if payout {
 			if accepted == nil || !payoutWithinBound(quote, *accepted) {

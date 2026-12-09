@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/big"
 	"net/http"
 	"strings"
 
@@ -11,9 +12,29 @@ import (
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/zkapi"
 )
 
-// Complete both legs under one temporary runtime. A second transaction still
-// requires review of its concrete amount/fee; no blanket remote quote approval.
+// withdrawLeftoverKey carries the leftover (wei) at the deposit address that
+// the withdrawal card lists. One Enter on that card covers both legs: the
+// leftover is sent after the private withdrawal, its fee paid out of it.
+type withdrawLeftoverKey struct{}
+
+// leftoverWorthListing is the least leftover the card lists and sends; less
+// than this cannot pay for its own transfer.
+var leftoverWorthListing = big.NewInt(100_000_000_000)
+
+// Complete both legs under one temporary runtime. The withdrawal card lists
+// the leftover, so its Enter also approves sending it: the leftover's quote
+// is approved without a second question while its fee stays within twice the
+// quoted reserve (it can only ever come out of the leftover itself). A
+// leftover the card did not list, or a fee beyond that, is shown and asked.
 func withdrawWithRemainder(ctx context.Context, c config.Config, ui setupPrompter) error {
+	listed := false
+	var before zkapi.AddressReturnStatus
+	if requestManagementJSON(ctx, c, http.MethodGet, "/admin/return", nil, &before) == nil {
+		if value, ok := new(big.Int).SetString(before.ETHBalance, 10); ok && value.Cmp(leftoverWorthListing) >= 0 {
+			ctx = context.WithValue(ctx, withdrawLeftoverKey{}, value.String())
+			listed = true
+		}
+	}
 	if err := runGuidedWithdrawal(ctx, c, ui); err != nil {
 		return err
 	}
@@ -70,6 +91,17 @@ func withdrawWithRemainder(ctx context.Context, c config.Config, ui setupPrompte
 	}
 	if !strings.EqualFold(quote.Destination, destination) || !strings.EqualFold(quote.Address, closed.Address) || quote.ChainID != closed.ChainID {
 		return errors.New("public return quote changed wallet or destination; stopped without approval")
+	}
+	if listed {
+		fresh, review, err := approvePublicReturn(ctx, c, ui, destination, quote)
+		if returnBelowFee(err) {
+			ui.Printf("The leftover no longer covers the network fee of sending it, so nothing was sent; return it later with %s.\n", publicReturnCommand)
+			return nil
+		}
+		if err != nil || !review {
+			return err
+		}
+		quote = fresh
 	}
 	for {
 		printLeftoverReceipt(ui, closed, quote, destination)
