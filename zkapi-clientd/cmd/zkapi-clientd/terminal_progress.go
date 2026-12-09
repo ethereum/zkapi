@@ -71,6 +71,7 @@ func (p *terminalSetupPrompter) Progress(message string) {
 	defer p.displayMu.Unlock()
 	message = setupPlainText(message)
 	if !p.interactiveOutput() {
+		message = strings.Replace(message, progressSpinToken, "●", 1)
 		if message != p.display.plainMessage {
 			_, _ = fmt.Fprintln(p.out, message)
 			p.display.plainMessage = message
@@ -164,7 +165,11 @@ func (p *terminalSetupPrompter) renderDisplayLocked() {
 	lines := setupPaymentLines(p.display.payment, columns, max(0, rows-3))
 	if p.display.message != "" {
 		elapsed := int(time.Since(p.display.started).Seconds())
-		status := fmt.Sprintf("%c %s", "|/-\\"[p.display.frame%4], p.display.message)
+		spinner := string("|/-\\"[p.display.frame%4])
+		status := spinner + " " + p.display.message
+		if strings.Contains(p.display.message, progressSpinToken) {
+			status = strings.Replace(p.display.message, progressSpinToken, spinner, 1)
+		}
 		statusLines := setupWrapText(status, columns)
 		// The complete message remains available in normal-width terminals.
 		// At very small sizes use the remaining rows without wrapping history.
@@ -237,14 +242,21 @@ func setupPaymentLines(payment string, width, height int) []string {
 
 func setupWrapText(text string, width int) []string {
 	width = max(1, width)
-	runes := []rune(text)
 	var lines []string
-	for len(runes) > width {
-		lines = append(lines, string(runes[:width]))
-		runes = runes[width:]
+	for _, part := range strings.Split(text, "\n") {
+		runes := []rune(part)
+		for len(runes) > width {
+			lines = append(lines, string(runes[:width]))
+			runes = runes[width:]
+		}
+		lines = append(lines, string(runes))
 	}
-	return append(lines, string(runes))
+	return lines
 }
+
+// progressSpinToken marks where a multi-line progress message wants the
+// spinner (on its current step) instead of in front of the first line.
+const progressSpinToken = "{spin}"
 
 func setupClipText(text string, width int) string {
 	runes := []rune(text)

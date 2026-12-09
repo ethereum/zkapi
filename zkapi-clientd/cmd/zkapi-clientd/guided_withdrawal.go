@@ -670,16 +670,16 @@ func finishGuidedWithdrawal(ctx context.Context, service guidedWithdrawalService
 			}
 			return nil
 		case "withdrawal_pending", "confirming":
-			progress = stageLine("Withdrawal", 1, "waiting for Ethereum finality, about 15 min")
+			progress = stageLine(1, "waiting for Ethereum finality, about 15 min")
 		case "op_built", "op_submitted", "forward_op_built", "forward_op_submitted":
-			progress = stageLine("Withdrawal", 1, "waiting for Ethereum finality, about 15 min")
+			progress = stageLine(1, "waiting for Ethereum finality, about 15 min")
 		case "quoted":
 			// Approved, not yet signed: the next resume builds and sends it
 			// within the authorization.
 			if !usableAuthorization(state) {
 				return errors.New("withdrawal needs attention; run zkapi-clientd config --menu to recover it; a reverted transaction is never retried automatically")
 			}
-			progress = stageLine("Withdrawal", 0, "sending within the approved maximum fee")
+			progress = stageLine(0, "sending within the approved maximum fee")
 		case "gasless_refused":
 			if !state.GaslessRetryable {
 				clearSetupProgress(ui)
@@ -779,15 +779,27 @@ func shortETH(wei string, roundUp bool) string {
 	return text
 }
 
-// stageLine is the live progress line for sending ETH: three stages, the
-// current one described. The live display adds the elapsed time and the
-// Ctrl+C hint beneath it, so the line stays short.
+// stageLine is the live progress for sending ETH: a short checklist with the
+// spinner on the current step. The live display adds the elapsed time below.
 //
-//	Withdrawal   ✓ Approved  ·  ● Sent: waiting for Ethereum finality, about 15 min  ·  ○ Done
-func stageLine(title string, current int, detail string) string {
-	parts := []string{"✓ Approved", "● Sent: " + detail, "○ Done"}
+//	  ✓  Approved
+//	  /  Sent · waiting for Ethereum finality, about 15 min
+//	  ○  Done
+func stageLine(current int, detail string) string {
+	steps := []string{"Approved", "Sent · " + detail, "Done"}
 	if current == 0 {
-		parts[1] = "● Sending: " + detail
+		steps[1] = "Sending · " + detail
 	}
-	return title + "   " + strings.Join(parts, "  ·  ")
+	lines := make([]string, len(steps))
+	for i, step := range steps {
+		marker := "○"
+		switch {
+		case i == 0:
+			marker = "✓"
+		case i == 1:
+			marker = progressSpinToken
+		}
+		lines[i] = "  " + marker + "  " + step
+	}
+	return strings.Join(lines, "\n")
 }
