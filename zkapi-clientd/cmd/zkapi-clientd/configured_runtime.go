@@ -215,16 +215,44 @@ func printPublicReturnCard(ui setupPrompter, q zkapi.AddressPaymentQuote) {
 	printCardTitle(ui, "Withdraw "+shortETH(q.BalanceWei, false)+" ETH from your deposit address")
 	printCardRow(ui, "To", q.Destination)
 	printCardRow(ui, "Network", fundingNetwork(q.ChainID))
-	printCardRow(ui, "You receive", shortETH(q.PrincipalWei, false)+" ETH")
-	printCardRow(ui, "Network fee", "at most "+feeETH(q.FeeReserveWei)+" ETH, paid out of what you withdraw")
+	printCardRow(ui, "You receive", "at least "+shortETH(returnFloorWei(q), false)+" ETH")
+	printCardRow(ui, "Network fee", "at most "+feeETH(returnFeeCapWei(q))+" ETH, paid out of what you withdraw")
+}
+
+// returnFeeCapWei is the maximum network fee shown for a public return:
+// twice the quote's reserve, rounded up to two significant digits. Ethereum
+// fees move between the quote and the Enter press, and the quote expires in
+// seconds, so a fresh quote is approved without asking again whenever its
+// reserve stays within this shown cap (and what arrives stays at or above
+// returnFloorWei). Only a rise beyond it asks again.
+func returnFeeCapWei(q zkapi.AddressPaymentQuote) string {
+	reserve, ok := new(big.Int).SetString(q.FeeReserveWei, 10)
+	if !ok || reserve.Sign() <= 0 {
+		return q.FeeReserveWei
+	}
+	return displayedTopUpWei(new(big.Int).Lsh(reserve, 1).String())
+}
+
+// returnFloorWei is the least a sweep delivers under the shown fee cap.
+func returnFloorWei(q zkapi.AddressPaymentQuote) string {
+	balance, okBalance := new(big.Int).SetString(q.BalanceWei, 10)
+	limit, okCap := new(big.Int).SetString(returnFeeCapWei(q), 10)
+	if !okBalance || !okCap {
+		return q.PrincipalWei
+	}
+	floor := new(big.Int).Sub(balance, limit)
+	if floor.Sign() < 0 {
+		floor.SetInt64(0)
+	}
+	return floor.String()
 }
 
 // approvePublicReturn sends the return the user just agreed to. A return
 // quote lasts only seconds (it pins the current Ethereum fees), so the one on
 // screen has often expired by the time Enter is pressed: take a fresh quote
-// and approve it without asking again when its maximum fee is no higher than
-// the one shown (so what arrives is no less). A higher fee returns
-// review=true so the caller shows the new card. A fee reading that fails
+// and approve it without asking again when its maximum fee is within the cap
+// shown (returnFeeCapWei, so what arrives is no less than shown). A fee above
+// that cap returns review=true so the caller shows the new card. A fee reading that fails
 // with nothing sent is retried twice.
 func approvePublicReturn(ctx context.Context, c config.Config, ui setupPrompter, destination string, shown zkapi.AddressPaymentQuote) (zkapi.AddressPaymentQuote, bool, error) {
 	for attempt := 1; ; attempt++ {
@@ -233,7 +261,7 @@ func approvePublicReturn(ctx context.Context, c config.Config, ui setupPrompter,
 			if !strings.EqualFold(fresh.Destination, destination) || !strings.EqualFold(fresh.Address, shown.Address) || fresh.ChainID != shown.ChainID {
 				return fresh, false, errors.New("the return changed wallet or destination; nothing was sent")
 			}
-			if weiAbove(fresh.FeeReserveWei, shown.FeeReserveWei) {
+			if weiAbove(fresh.FeeReserveWei, returnFeeCapWei(shown)) {
 				ui.Printf("Ethereum fees rose since this was shown, so please check the new numbers.\n")
 				return fresh, true, nil
 			}

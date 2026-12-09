@@ -152,7 +152,7 @@ func printLeftoverReceipt(ui setupPrompter, closed zkapi.AddressWithdrawalStatus
 	for _, row := range rows {
 		ui.Printf("  %*s   %s\n", width, row[0], row[1])
 	}
-	ui.Printf("%s\n", "The leftover is what your setup payment didn't need. Sending it costs at most "+feeETH(quote.FeeReserveWei)+" ETH in network fees.")
+	ui.Printf("%s\n", "The leftover is what your setup payment didn't need. Sending it costs at most "+feeETH(returnFeeCapWei(quote))+" ETH in network fees.")
 }
 
 // alignedETH pads short ETH figures to the same number of decimals, so a
