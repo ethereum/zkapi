@@ -224,7 +224,7 @@ func guidedWithdrawal(ctx context.Context, service guidedWithdrawalService, ui s
 // askGuidedDestination asks for the withdrawal's destination until it is a
 // valid address that can receive the payout on this chain.
 func askGuidedDestination(ctx context.Context, ui setupPrompter, chain uint64) (string, error) {
-	ui.Printf("Where should your ETH go? Paste your wallet address (it starts with 0x).\n")
+	ui.Printf("Where should your ETH go? Paste your wallet address.\n")
 	for {
 		answer, err := ui.Ask(ctx, "Your wallet address", "")
 		if err != nil {

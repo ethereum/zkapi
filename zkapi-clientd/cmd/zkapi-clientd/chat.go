@@ -743,7 +743,7 @@ func (s *chatSession) printWithdrawSummary(ctx context.Context) {
 		leftover.SetInt64(0)
 	}
 	if !ok {
-		s.ui.Printf("%s\n", s.dim("Withdraw: your whole private balance goes back to your wallet, plus any ETH left at your deposit address. Chat stops afterwards."))
+		s.ui.Printf("%s\n", s.dim("Withdraw: your whole private balance goes back to your wallet, plus any ETH left at your deposit address."))
 		return
 	}
 	printCardTitle(s.ui, "Withdraw everything to your wallet")
@@ -752,5 +752,4 @@ func (s *chatSession) printWithdrawSummary(ctx context.Context) {
 		printCardRow(s.ui, "Leftover", shortETH(leftover.String(), false)+" ETH at your deposit address")
 		printCardRow(s.ui, "Total", "about "+shortETH(new(big.Int).Add(balance, leftover).String(), false)+" ETH, before network fees")
 	}
-	s.ui.Printf("%s\n", s.dim("Chat stops afterwards."))
 }

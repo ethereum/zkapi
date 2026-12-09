@@ -174,7 +174,7 @@ func configurePayment(ctx context.Context, c config.Config, action string, ui se
 	// Same questions and card as the private withdrawal: where to, then one
 	// approval. The guided return always sends everything after the fee; a
 	// partial amount stays available through withdraw --public --to --amount.
-	ui.Printf("Where should your ETH go? Paste your wallet address (it starts with 0x).\n")
+	ui.Printf("Where should your ETH go? Paste your wallet address.\n")
 	destination, err := ui.Ask(ctx, "Your wallet address", "")
 	if err != nil {
 		return err
