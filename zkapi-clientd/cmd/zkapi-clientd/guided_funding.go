@@ -445,7 +445,7 @@ func waitAndDeposit(ctx context.Context, service guidedFundingService, initial z
 				clearSetupProgress(ui)
 				ui.Printf("Your ETH has arrived.\n")
 				printCardTitle(ui, "Deposit "+shortETH(quote.PrincipalWei, false)+" ETH into your private balance")
-				printCardRow(ui, "Network fee", "at most "+feeETH(quote.FeeReserveWei)+" ETH, paid from what you sent")
+				printCardRow(ui, "Network fee", "at most "+feeETH(quote.FeeReserveWei)+" ETH, deducted from the amount you sent")
 				proceed, err := ui.Continue(ctx, "Press Enter to continue with this deposit, or type cancel")
 				if err != nil {
 					return err
