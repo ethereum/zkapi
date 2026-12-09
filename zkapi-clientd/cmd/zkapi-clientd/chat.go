@@ -365,7 +365,7 @@ func (s *chatSession) command(ctx context.Context, line string) bool {
 			return false
 		}
 		s.withdrew = true
-		s.ui.Printf("\n%s\n", s.style.bold("Done: your balance is on its way to your wallet. Chat stops here; run zkapi-clientd chat to fund it again."))
+		s.ui.Printf("\n%s\n", s.style.bold("Done: everything is back in your wallet. Chat stops here; run zkapi-clientd chat to fund it again."))
 		return true
 	case "/new":
 		s.history = nil
