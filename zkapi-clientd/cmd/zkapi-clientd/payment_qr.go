@@ -21,6 +21,10 @@ const paymentEmphasis = "\x1b[1m"
 
 func emphasizedPaymentLine(line string) string { return paymentEmphasis + line + paymentQRReset }
 
+// paymentAddressStyle draws the address to copy in the accent violet, bold.
+// 256-colour 98 (#875fd7) reads on light and dark terminals alike.
+const paymentAddressStyle = "\x1b[1;38;5;98m"
+
 // paymentRequestURI uses only the public top-up from an authenticated payment
 // quote. ERC-681 value is integer wei, including the quoted fee buffer after
 // subtracting ETH already at the funding address, never the vault principal.
@@ -145,7 +149,7 @@ func printSetupPaymentQR(out io.Writer, q zkapi.AddressPaymentQuote) error {
 	qr := terminalPaymentQR(code.Bitmap())
 	// The code first, then what to copy: the amount and address sit at the
 	// bottom, next to the waiting status, where the eye already is.
-	_, err = fmt.Fprintf(out, "\nPhone: scan this code with your wallet app.\n%sComputer: in your wallet, choose Send, then paste this address and amount:\n%s\n%s\nNetwork: %s\nWallet link: %s\n", qr, emphasizedPaymentLine(paymentSendLine(q)), "Send to:\n"+emphasizedPaymentLine(q.Address), fundingNetwork(q.ChainID), uri)
+	_, err = fmt.Fprintf(out, "\nPhone: scan this code with your wallet app.\n%sComputer: in your wallet, choose Send, then paste this address and amount:\n%s\n%s\nNetwork: %s\nWallet link: %s\n\nNext: send it from your wallet. This screen updates by itself when the ETH arrives, usually within a minute.\n", qr, emphasizedPaymentLine(paymentSendLine(q)), "Send to:\n"+paymentAddressStyle+q.Address+paymentQRReset, fundingNetwork(q.ChainID), uri)
 	return err
 }
 

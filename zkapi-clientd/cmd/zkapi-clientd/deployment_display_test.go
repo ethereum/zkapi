@@ -136,7 +136,7 @@ func TestEarlierDeploymentWarningsNeverAskOrBlock(t *testing.T) {
 	if err := guidedFunding(ctx, f, "", u, immediateWizardPoll); err == nil || !strings.Contains(err.Error(), "declined") {
 		t.Fatalf("guided funding: %v", err)
 	}
-	warning, address := strings.Index(u.String(), "WARNING: "+warnings[0]), strings.Index(u.String(), "Waiting for your payment below")
+	warning, address := strings.Index(u.String(), "WARNING: "+warnings[0]), strings.Index(u.String(), "Fund your deposit address below")
 	if warning < 0 || address < 0 || warning > address || u.asks != 1 {
 		t.Fatalf("the warning did not precede the new funding address:\n%s", u.String())
 	}
