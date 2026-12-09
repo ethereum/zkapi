@@ -215,7 +215,7 @@ func setupPaymentLines(payment string, width, height int) []string {
 		}
 		plain := setupPlainText(line)
 		full = append(full, setupWrapText(plain, width)...)
-		if strings.HasPrefix(plain, "Payment URI: ") || plain == "Scan with an Ethereum wallet:" {
+		if strings.HasPrefix(plain, "Wallet link: ") || strings.HasPrefix(plain, "Phone: scan this code") {
 			continue
 		}
 		compact = append(compact, setupWrapText(plain, width)...)

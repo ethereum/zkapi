@@ -70,7 +70,7 @@ func assertNoWalletFallback(t *testing.T, output string, err error) {
 	if err != nil {
 		text += err.Error()
 	}
-	for _, forbidden := range []string{"--fees wallet", "Scan with an Ethereum wallet", "Payment URI", "Fees funded", "Add ETH for network fees", "wallet's public ETH", "wallet-paid"} {
+	for _, forbidden := range []string{"--fees wallet", "Phone: scan this code", "Wallet link", "Fees funded", "Add ETH for network fees", "wallet's public ETH", "wallet-paid"} {
 		if strings.Contains(text, forbidden) {
 			t.Fatalf("the payout withdrawal offered or showed %q: %s", forbidden, text)
 		}
@@ -468,7 +468,7 @@ func TestGuidedWithdrawalSavedWalletRecordKeepsTheQRFlow(t *testing.T) {
 			if err := guidedWithdrawal(context.Background(), f, u, immediateWizardPoll); err != nil {
 				t.Fatal(err)
 			}
-			if u.asks != 0 || u.continues != 1 || f.availabilityCalls != 0 || f.approveCalls != 1 || f.options[0].payout || !strings.Contains(u.String(), "Scan with an Ethereum wallet") || !strings.Contains(u.String(), "finishes that way") {
+			if u.asks != 0 || u.continues != 1 || f.availabilityCalls != 0 || f.approveCalls != 1 || f.options[0].payout || !strings.Contains(u.String(), "Phone: scan this code") || !strings.Contains(u.String(), "finishes that way") {
 				t.Fatalf("wallet record: ui=%+v service=%+v %s", u, f, u.String())
 			}
 		})

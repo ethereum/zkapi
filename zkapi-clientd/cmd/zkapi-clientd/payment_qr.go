@@ -128,6 +128,7 @@ func printSetupPaymentQR(out io.Writer, q zkapi.AddressPaymentQuote) error {
 	if err != nil || uri == "" {
 		return err
 	}
+	uri = fmt.Sprintf("ethereum:%s@%d?value=%s", q.Address, q.ChainID, displayedTopUpWei(q.RecommendedTopUpWei))
 	code, err := qrcode.New(uri, qrcode.Medium)
 	if err != nil {
 		return errors.New("could not encode the ETH payment request")
@@ -135,8 +136,24 @@ func printSetupPaymentQR(out io.Writer, q zkapi.AddressPaymentQuote) error {
 	// Bitmap includes the standard four-module quiet zone. Half blocks preserve
 	// square modules in a normal terminal while keeping the symbol under 80 columns.
 	qr := terminalPaymentQR(code.Bitmap())
-	_, err = fmt.Fprintf(out, "\nScan with an Ethereum wallet:\n%sNetwork: %s\n%s\nTo: %s\nPayment URI: %s\n", qr, fundingNetwork(q.ChainID), paymentSendLine(q), q.Address, uri)
+	_, err = fmt.Fprintf(out, "\n%s\nNetwork: %s\nTo: %s\n\nPhone: scan this code with MetaMask or another Ethereum wallet.\n%sComputer: in MetaMask, choose Send, paste the To address and enter the amount.\nWallet link: %s\n", paymentSendLine(q), fundingNetwork(q.ChainID), q.Address, qr, uri)
 	return err
+}
+
+// displayedTopUpWei rounds the top-up up to the two significant digits that
+// "Send at least" shows, so the text, the code and the link ask for the same
+// amount. Any excess stays at the receiving address, as with any overpayment.
+func displayedTopUpWei(wei string) string {
+	amount, ok := new(big.Int).SetString(wei, 10)
+	if !ok || amount.Sign() <= 0 {
+		return wei
+	}
+	if digits := len(amount.String()); digits > 2 {
+		step := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(digits-2)), nil)
+		amount.Add(amount, new(big.Int).Sub(step, big.NewInt(1)))
+		amount.Quo(amount, step).Mul(amount, step)
+	}
+	return amount.String()
 }
 
 func terminalPaymentQR(bitmap [][]bool) string {

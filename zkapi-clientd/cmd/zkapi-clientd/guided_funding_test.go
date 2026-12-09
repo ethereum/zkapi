@@ -594,7 +594,7 @@ func TestGuidedFundingPartialPaymentsAndFeesUpdateWithoutPrompting(t *testing.T)
 	for _, want := range []string{
 		"Send at least: 0.00076 ETH",
 		"Send at least: 0.00066 ETH (account already has 0.00010 ETH)",
-		"?value=650001000030000",
+		"?value=660000000000000",
 	} {
 		if !strings.Contains(u.String(), want) {
 			t.Fatalf("missing updated payment information %q", want)

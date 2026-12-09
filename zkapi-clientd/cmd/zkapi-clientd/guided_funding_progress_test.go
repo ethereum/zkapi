@@ -80,10 +80,10 @@ func TestGuidedDepositRefreshesPaymentInPlaceAndClearsCancelledWait(t *testing.T
 	if !errors.Is(err, context.Canceled) || u.active != "" || f.approveCalls != 0 || u.continues != 0 {
 		t.Fatalf("cancelled funding wait did not stop cleanly: %v, %+v", err, u)
 	}
-	if len(u.payments) != 2 || strings.Contains(u.String(), "Scan with") || strings.Contains(u.String(), "Payment information updated") || strings.Contains(u.String(), "Waiting for ETH:") {
+	if len(u.payments) != 2 || strings.Contains(u.String(), "Phone: scan this code") || strings.Contains(u.String(), "Payment information updated") || strings.Contains(u.String(), "Waiting for ETH:") {
 		t.Fatal("polling appended payment cards or status to the permanent transcript")
 	}
-	if !strings.Contains(u.payments[1], "Payment information updated") || !strings.Contains(u.payments[1], "Send at least: 0.00078 ETH") || !strings.Contains(u.payments[1], "Payment URI:") {
+	if !strings.Contains(u.payments[1], "Payment information updated") || !strings.Contains(u.payments[1], "Send at least: 0.00078 ETH") || !strings.Contains(u.payments[1], "Wallet link:") {
 		t.Fatal("refreshed payment lost its usable transfer instructions")
 	}
 }

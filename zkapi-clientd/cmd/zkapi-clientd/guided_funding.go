@@ -350,9 +350,9 @@ func waitAndDeposit(ctx context.Context, service guidedFundingService, initial z
 		return err
 	}
 	if _, automatic := ui.(automaticDepositUI); automatic {
-		ui.Printf("Watching the receiving account on %s at %s; checking every five seconds. Once enough ETH arrives, serve automatically opens the note. Ctrl+C preserves progress.\n", fundingNetwork(initial.ChainID), initial.Address)
+		ui.Printf("Waiting for your payment below, checked every five seconds; serve opens the private balance once it arrives. Ctrl+C keeps your progress.\n")
 	} else {
-		ui.Printf("Watching the receiving account on %s at %s; checking every five seconds. Nothing to press yet: once enough ETH arrives you'll be asked to confirm the deposit. Ctrl+C preserves progress.\n", fundingNetwork(initial.ChainID), initial.Address)
+		ui.Printf("Waiting for your payment below, checked every five seconds. Nothing to press yet: you'll be asked to confirm once it arrives. Ctrl+C keeps your progress.\n")
 	}
 	if err := showSetupDeposit(ui, initial); err != nil {
 		return err

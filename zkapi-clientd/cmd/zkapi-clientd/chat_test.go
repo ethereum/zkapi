@@ -149,7 +149,7 @@ func TestChatDefaultIsDeferredUntilQuit(t *testing.T) {
 		t.Fatalf("model = %q, pending = %q", session.model, session.pendingDefault)
 	}
 	session.command(context.Background(), "/default")
-	if !strings.Contains(ui.output.String(), "Usage: /default <model id>") {
+	if !strings.Contains(ui.output.String(), "Usage: /default <model id") {
 		t.Fatalf("output:\n%s", ui.output.String())
 	}
 	session.command(context.Background(), "/model not a model")
@@ -184,5 +184,39 @@ func TestParseChatOptions(t *testing.T) {
 		if _, err := parseChatOptions(args); err == nil {
 			t.Fatalf("parseChatOptions(%q) accepted invalid input", args)
 		}
+	}
+}
+
+func TestChatModelSearchSwitchesOnOneMatchAndListsSeveral(t *testing.T) {
+	ui := &chatFakeTerminal{}
+	session := &chatSession{ui: ui, model: chatStarterModel, models: func(context.Context) ([]chatModel, error) {
+		return []chatModel{{"anthropic/claude-haiku-5.5", 1_000_000}, {"anthropic/claude-sonnet-4.5", 2_000_000}, {"openai/gpt-4.1-mini", 1_000_000}}, nil
+	}}
+	session.command(context.Background(), "/model claude")
+	if session.model != chatStarterModel || !strings.Contains(ui.output.String(), "2 models match \"claude\"") {
+		t.Fatalf("model = %q, output:\n%s", session.model, ui.output.String())
+	}
+	session.command(context.Background(), "/model SONNET")
+	if session.model != "anthropic/claude-sonnet-4.5" {
+		t.Fatalf("one match did not switch: %q", session.model)
+	}
+	session.command(context.Background(), "/model mistral")
+	if session.model != "anthropic/claude-sonnet-4.5" || !strings.Contains(ui.output.String(), "No model matches \"mistral\"") {
+		t.Fatalf("no-match changed the model or said nothing:\n%s", ui.output.String())
+	}
+	session.command(context.Background(), "/default haiku")
+	if session.model != "anthropic/claude-haiku-5.5" || session.pendingDefault != "anthropic/claude-haiku-5.5" {
+		t.Fatalf("model = %q, pending = %q", session.model, session.pendingDefault)
+	}
+	session.command(context.Background(), "/model")
+	if !strings.Contains(ui.output.String(), "up to $2 per message") || strings.Count(ui.output.String(), "search with /model <word>") != 2 {
+		t.Fatalf("list output:\n%s", ui.output.String())
+	}
+}
+
+func TestChatStepHeaderMarksProgress(t *testing.T) {
+	got := chatStepHeader(chatStyle(false), [3]string{"Unlock Sepolia", chatFundStep, "Chat"}, 1)
+	if got != "\n━━ Step 2 of 3   ✓ Unlock Sepolia  ·  ● Fund your balance  ·  ○ Chat" {
+		t.Fatalf("got %q", got)
 	}
 }

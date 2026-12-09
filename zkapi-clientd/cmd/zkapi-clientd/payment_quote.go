@@ -208,7 +208,7 @@ func printPaymentQuote(out io.Writer, q zkapi.AddressPaymentQuote, command strin
 	fmt.Fprintf(out, "Local signing address: %s\nAvailable public balance: %s ETH\n", q.Address, fundingUnits(q.BalanceWei, 18))
 	fmt.Fprintf(out, "Estimated network fee: %s ETH\nRequired fee allowance: %s ETH\nMaximum approved fee allowance: %s ETH (Low)\n", fundingUnits(q.ExpectedFeeWei, 18), fundingUnits(q.RequiredFeeWei, 18), fundingUnits(q.FeeReserveWei, 18))
 	if strings.TrimLeft(q.ShortfallWei, "0") != "" {
-		fmt.Fprintf(out, "%s\nSend on %s to %s\nPayment URI: ethereum:%s@%d?value=%s\n", paymentSendLine(q), fundingNetwork(q.ChainID), q.Address, q.Address, q.ChainID, q.RecommendedTopUpWei)
+		fmt.Fprintf(out, "%s\nSend on %s to %s\nWallet link: ethereum:%s@%d?value=%s\n", paymentSendLine(q), fundingNetwork(q.ChainID), q.Address, q.Address, q.ChainID, q.RecommendedTopUpWei)
 		fmt.Fprintln(out, "After funds arrive, request a fresh quote.")
 	} else {
 		fmt.Fprintln(out, "The existing balance covers the required amount; no top-up is needed.")

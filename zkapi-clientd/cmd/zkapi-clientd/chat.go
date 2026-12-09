@@ -12,11 +12,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/relay"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/config"
+	"github.com/ethereum/zkapi/zkapi-clientd/internal/zkapi"
 )
 
 // chatStarterModel answers when no default model is saved and none is given.
@@ -91,6 +94,7 @@ func runChat(ctx context.Context, dir string, args []string, ui chatTerminal, ou
 	}
 	_, statErr := os.Lstat(filepath.Join(dir, "config.json"))
 	firstRun := errors.Is(statErr, os.ErrNotExist)
+	var steps [3]string
 	if firstRun {
 		first := "Choose a network"
 		switch options.start.network {
@@ -102,9 +106,10 @@ func runChat(ctx context.Context, dir string, args []string, ui chatTerminal, ou
 		ui.Printf("\n%s\n", style.bold("zkAPI chat · first-time setup"))
 		ui.Printf("%s\n", style.dim("Three steps to your first message:"))
 		ui.Printf("  %s  %s\n", style.accent("1"), first)
-		ui.Printf("  %s\n", style.dim("2  Fund your private balance"))
+		ui.Printf("  %s\n", style.dim("2  "+chatFundStep))
 		ui.Printf("  %s\n", style.dim("3  Chat"))
-		ui.Printf("\n%s\n", style.accent("━━ 1 of 3 · "+first))
+		steps = [3]string{first, chatFundStep, "Chat"}
+		ui.Printf("%s\n", chatStepHeader(style, steps, 0))
 		if options.start.binary == "" && options.start.proofs == "" && options.start.network != "" {
 			if binary, proofs := siblingDevCompanion(options.start.network); binary != "" {
 				options.start.binary, options.start.proofs = binary, proofs
@@ -126,16 +131,16 @@ func runChat(ctx context.Context, dir string, args []string, ui chatTerminal, ou
 	fund := runtime.fund
 	runtime.fund = func(ctx context.Context, c config.Config, usd, model string, ui setupPrompter) error {
 		if firstRun {
-			ui.Printf("\n%s\n", style.accent("━━ 2 of 3 · Fund your private balance"))
-			ui.Printf("%s\n", style.dim("You pay for messages from a private balance. Fund it once:"))
+			ui.Printf("%s\n", chatStepHeader(style, steps, 1))
 			if c.ZKAPI.Network == "sepolia" {
-				ui.Printf("%s\n", style.dim("Sepolia ETH is free test money; the dollar amount only sets how much test ETH to send."))
+				ui.Printf("%s\n", style.dim("Sepolia ETH is free test money; the dollar amount only sets how much to send."))
 			}
 		}
 		return fund(ctx, c, usd, model, ui)
 	}
 
-	session := &chatSession{dir: dir, ui: ui, out: out, firstRun: firstRun, model: options.model, client: &http.Client{}, style: style}
+	session := &chatSession{dir: dir, ui: ui, out: out, firstRun: firstRun, model: options.model, client: &http.Client{}, style: style, steps: steps}
+	session.models = func(ctx context.Context) ([]chatModel, error) { return fetchChatModels(ctx, session.c) }
 	ended := false
 	options.start.chatLog = &chatLogFile{path: filepath.Join(dir, "chat.log")}
 	options.start.chat = func(ctx context.Context, c config.Config) error {
@@ -176,6 +181,29 @@ type chatSession struct {
 	history        []chatMessage
 	firstRun       bool
 	style          chatStyle
+	steps          [3]string
+	models         func(context.Context) ([]chatModel, error)
+	catalog        []chatModel
+}
+
+const chatFundStep = "Fund your balance"
+
+// chatStepHeader repeats the step map at each step, with finished steps
+// ticked and the current one highlighted: the map printed at the start has
+// usually scrolled away by then, and terminal lines above cannot be redrawn.
+func chatStepHeader(style chatStyle, steps [3]string, current int) string {
+	parts := make([]string, len(steps))
+	for i, step := range steps {
+		switch {
+		case i < current:
+			parts[i] = style.dim("✓ " + step)
+		case i == current:
+			parts[i] = style.accent("● " + step)
+		default:
+			parts[i] = style.dim("○ " + step)
+		}
+	}
+	return "\n" + style.accent(fmt.Sprintf("━━ Step %d of 3", current+1)) + "   " + strings.Join(parts, style.dim("  ·  "))
 }
 
 func (s *chatSession) dim(text string) string { return s.style.dim(text) }
@@ -234,7 +262,7 @@ func (s *chatSession) run(ctx context.Context) error {
 		s.model = chatStarterModel
 	}
 	if s.firstRun {
-		s.ui.Printf("\n%s\n", s.style.accent("━━ 3 of 3 · Chat"))
+		s.ui.Printf("%s\n", chatStepHeader(s.style, s.steps, 2))
 	} else {
 		s.ui.Printf("\n")
 	}
@@ -243,7 +271,7 @@ func (s *chatSession) run(ctx context.Context) error {
 		network = "Sepolia (test network)"
 	}
 	s.ui.Printf("%s\n", s.style.bold("Ready on "+network+". Type a message and press Enter."))
-	s.ui.Printf("%s\n", s.dim("Model "+s.model+" · /model to switch · /help for commands · Ctrl+C to quit"))
+	s.ui.Printf("%s\n", s.dim("Model "+s.model+" · /model to see or switch models · /help · Ctrl+C to quit"))
 	s.ui.Printf("%s\n\n", s.dim("Other apps can use http://"+s.c.Listen+"/v1 while chat is open (/api for details)."))
 	for {
 		line, err := s.ui.Line(ctx, s.prompt())
@@ -284,7 +312,8 @@ func (s *chatSession) command(ctx context.Context, line string) bool {
 		return true
 	case "/help":
 		s.ui.Printf("%s\n\n", s.dim(strings.Join([]string{
-			"/model           list models and their per-query caps",
+			"/model           list all models",
+			"/model <word>    find models, e.g. /model claude; switches if one matches",
 			"/model <id>      use a model for this chat",
 			"/default <id>    use a model and save it as your default when you quit",
 			"/new             start a new conversation",
@@ -295,26 +324,22 @@ func (s *chatSession) command(ctx context.Context, line string) bool {
 	case "/model", "/default":
 		if arg == "" {
 			if name == "/default" {
-				s.ui.Printf("Usage: /default <model id>. Type /model to list models.\n\n")
+				s.ui.Printf("Usage: /default <model id or word>, e.g. /default claude-sonnet-4.5.\n\n")
 				return false
 			}
-			if err := runModels(ctx, s.dir, s.c, "list-models", nil, setupUIWriter{s.ui}); err != nil {
-				s.ui.Printf("Could not list models: %s\n\n", err)
-				return false
-			}
-			s.ui.Printf("%s\n\n", s.dim("Current: "+s.model+". Switch with /model <id>."))
+			s.listModels(ctx)
 			return false
 		}
-		if !chatModelID(arg) {
-			s.ui.Printf("%q is not a model ID. Type /model to list models.\n\n", arg)
+		id, ok := s.resolveModel(ctx, arg)
+		if !ok {
 			return false
 		}
-		s.model = arg
+		s.model = id
 		if name == "/default" {
-			s.pendingDefault = arg
-			s.ui.Printf("Using %s. It becomes your saved default when you quit.\n\n", arg)
+			s.pendingDefault = id
+			s.ui.Printf("Switched to %s. It becomes your saved default when you quit.\n\n", id)
 		} else {
-			s.ui.Printf("Using %s for this chat. /default %s also saves it.\n\n", arg, arg)
+			s.ui.Printf("Switched to %s for this chat. /default %s also saves it.\n\n", id, id)
 		}
 	case "/new":
 		s.history = nil
@@ -331,6 +356,118 @@ func (s *chatSession) command(ctx context.Context, line string) bool {
 		s.ui.Printf("Unknown command %s. Type /help.\n\n", name)
 	}
 	return false
+}
+
+type chatModel struct {
+	ID     string
+	Budget uint64
+}
+
+func fetchChatModels(ctx context.Context, c config.Config) ([]chatModel, error) {
+	transport, err := relay.NewClient(c.RelayURL)
+	if err != nil {
+		return nil, err
+	}
+	defer transport.CloseIdleConnections()
+	client, err := zkapi.New(zkConfig(c, transport))
+	if err != nil {
+		return nil, err
+	}
+	raw, err := client.PublicModels(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var catalog struct {
+		Data []struct {
+			ID     string `json:"id"`
+			Budget uint64 `json:"oa_request_limit_micro_usd"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &catalog); err != nil {
+		return nil, errors.New("invalid model catalog")
+	}
+	var models []chatModel
+	for _, model := range catalog.Data {
+		if config.ValidModelID(model.ID) && model.Budget != 0 {
+			models = append(models, chatModel{ID: model.ID, Budget: model.Budget})
+		}
+	}
+	sort.Slice(models, func(i, j int) bool { return models[i].ID < models[j].ID })
+	return models, nil
+}
+
+func (s *chatSession) catalogModels(ctx context.Context) ([]chatModel, error) {
+	if s.catalog == nil && s.models != nil {
+		models, err := s.models(ctx)
+		if err != nil {
+			return nil, err
+		}
+		s.catalog = models
+	}
+	return s.catalog, nil
+}
+
+func (s *chatSession) modelHint() string {
+	return s.style.bold("Switch with /model <id>, or search with /model <word> (for example /model claude).")
+}
+
+func (s *chatSession) printModels(models []chatModel) {
+	width := 0
+	for _, model := range models {
+		width = max(width, len(model.ID))
+	}
+	for _, model := range models {
+		marker := "  "
+		id := fmt.Sprintf("%-*s", width, model.ID)
+		if model.ID == s.model {
+			marker, id = s.style.accent("● "), s.style.accent(id)
+		}
+		s.ui.Printf("%s%s  %s\n", marker, id, s.dim("up to $"+setupUSD(model.Budget)+" per message"))
+	}
+}
+
+func (s *chatSession) listModels(ctx context.Context) {
+	models, err := s.catalogModels(ctx)
+	if err != nil || len(models) == 0 {
+		s.ui.Printf("Could not load the model list. You can still switch with a full ID, for example /model %s.\n\n", chatStarterModel)
+		return
+	}
+	s.ui.Printf("%s\n", s.modelHint())
+	s.printModels(models)
+	s.ui.Printf("%s\n%s\n\n", s.dim(fmt.Sprintf("%d models · current: %s", len(models), s.model)), s.modelHint())
+}
+
+// resolveModel accepts an exact ID or a search word. One match switches;
+// several are listed so the user can pick.
+func (s *chatSession) resolveModel(ctx context.Context, query string) (string, bool) {
+	models, err := s.catalogModels(ctx)
+	if err != nil || len(models) == 0 {
+		if chatModelID(query) {
+			return query, true
+		}
+		s.ui.Printf("Could not load the model list to search it. Use a full ID, for example /model %s.\n\n", chatStarterModel)
+		return "", false
+	}
+	var matches []chatModel
+	lower := strings.ToLower(query)
+	for _, model := range models {
+		if model.ID == query {
+			return model.ID, true
+		}
+		if strings.Contains(strings.ToLower(model.ID), lower) {
+			matches = append(matches, model)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		s.ui.Printf("No model matches %q. Type /model to see them all.\n\n", query)
+		return "", false
+	case 1:
+		return matches[0].ID, true
+	}
+	s.printModels(matches)
+	s.ui.Printf("%s\n\n", s.style.bold(fmt.Sprintf("%d models match %q. Pick one with /model <id>, for example /model %s", len(matches), query, matches[len(matches)-1].ID)))
+	return "", false
 }
 
 type chatAPIError struct {

@@ -136,7 +136,7 @@ func TestGuidedWithdrawalWaitsForFeesAndApprovesFreshQuote(t *testing.T) {
 		t.Fatalf("unexpected calls: ui=%+v service=%+v", u, f)
 	}
 	output := u.String()
-	if strings.Count(output, "Scan with an Ethereum wallet") != 2 || strings.Count(output, "Destination:") != 1 || strings.Count(output, "Waiting for ETH:") != 0 {
+	if strings.Count(output, "Phone: scan this code") != 2 || strings.Count(output, "Destination:") != 1 || strings.Count(output, "Waiting for ETH:") != 0 {
 		t.Fatal(output)
 	}
 	for _, forbidden := range []string{"withdrawal quote", "quoted:", "--approve", "Quote expires", "Local signing address"} {
@@ -152,7 +152,7 @@ func TestGuidedWithdrawalFundedNeedsNoPaymentQR(t *testing.T) {
 	if err := guidedWithdrawal(context.Background(), f, u, immediateWizardPoll); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(u.String(), "Payment URI") || strings.Contains(u.String(), "receiving account") || f.quoteCalls != 2 || f.approveCalls != 1 {
+	if strings.Contains(u.String(), "Wallet link") || strings.Contains(u.String(), "receiving account") || f.quoteCalls != 2 || f.approveCalls != 1 {
 		t.Fatal(u.String())
 	}
 }
@@ -436,7 +436,7 @@ func TestGuidedWithdrawalQRRefreshOnlyWhenBufferExhausted(t *testing.T) {
 	if err := guidedWithdrawal(context.Background(), f, u, immediateWizardPoll); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Count(u.String(), "Scan with an Ethereum wallet") != 2 || strings.Count(u.String(), "Waiting for ETH:") != 0 {
+	if strings.Count(u.String(), "Phone: scan this code") != 2 || strings.Count(u.String(), "Waiting for ETH:") != 0 {
 		t.Fatal(u.String())
 	}
 }
@@ -449,7 +449,7 @@ func TestGuidedWithdrawalRejectsMalformedFeeQuoteWithoutPaymentInstructions(t *t
 		q.RequiredTotalWei = new(big.Int).Lsh(big.NewInt(1), 257).String()
 		return q, nil
 	}
-	if err := guidedWithdrawal(context.Background(), f, u, immediateWizardPoll); err == nil || strings.Contains(u.String(), "Payment URI") || f.approveCalls != 0 {
+	if err := guidedWithdrawal(context.Background(), f, u, immediateWizardPoll); err == nil || strings.Contains(u.String(), "Wallet link") || f.approveCalls != 0 {
 		t.Fatalf("malformed payment shown: err=%v %s", err, u.String())
 	}
 }
