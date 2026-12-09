@@ -42,6 +42,7 @@ type setupDisplay struct {
 	plainMessage, plainPayment string
 	started                    time.Time
 	frame, rows                int
+	paymentRows                int
 	width, height              int
 }
 
@@ -120,7 +121,7 @@ func (p *terminalSetupPrompter) animateSetup(stop chan struct{}) {
 				return
 			}
 			p.display.frame++
-			p.renderDisplayLocked()
+			p.renderLocked(true)
 			p.displayMu.Unlock()
 		}
 	}
@@ -157,12 +158,19 @@ func (p *terminalSetupPrompter) finishDisplayLocked() {
 	p.display.plainMessage, p.display.plainPayment = "", ""
 }
 
-func (p *terminalSetupPrompter) renderDisplayLocked() {
+func (p *terminalSetupPrompter) renderDisplayLocked() { p.renderLocked(false) }
+
+// renderLocked draws the live region. On animation ticks (statusOnly) it
+// rewrites only the status rows under the payment card when the card is
+// unchanged, so the card's text is never redrawn and a selection in it (the
+// address being copied) survives the spinner.
+func (p *terminalSetupPrompter) renderLocked(statusOnly bool) {
 	width, height := p.outputTerminalSize()
 	// Leave a spare column and row so neither autowrap nor a bottom-row newline
 	// can move the live region beyond the visible terminal.
 	columns, rows := max(1, width-1), max(1, height-1)
-	lines := setupPaymentLines(p.display.payment, columns, max(0, rows-3))
+	payment := setupPaymentLines(p.display.payment, columns, max(0, rows-3))
+	lines := append([]string(nil), payment...)
 	if p.display.message != "" {
 		elapsed := int(time.Since(p.display.started).Seconds())
 		spinner := string("|/-\\"[p.display.frame%4])
@@ -186,18 +194,24 @@ func (p *terminalSetupPrompter) renderDisplayLocked() {
 	// region instead of guessing which earlier rows belong to us and risking
 	// erasing a quote, question, or the user's shell history.
 	previousRows := min(p.display.rows, rows)
-	if p.display.width != width || p.display.height != height {
+	resized := p.display.width != width || p.display.height != height
+	if resized {
 		previousRows = 0
 	}
-	var frame strings.Builder
-	if previousRows > 0 {
-		_, _ = fmt.Fprintf(&frame, "\r\x1b[%dA\x1b[J", previousRows)
+	paymentRows := min(len(payment), len(lines))
+	keep := 0
+	if statusOnly && !resized && paymentRows > 0 && paymentRows == p.display.paymentRows && paymentRows < len(lines) && paymentRows < previousRows {
+		keep = paymentRows
 	}
-	if len(lines) > 0 {
-		frame.WriteString(strings.Join(lines, "\n") + "\n")
+	var frame strings.Builder
+	if erase := previousRows - keep; erase > 0 {
+		_, _ = fmt.Fprintf(&frame, "\r\x1b[%dA\x1b[J", erase)
+	}
+	if len(lines) > keep {
+		frame.WriteString(strings.Join(lines[keep:], "\n") + "\n")
 	}
 	_, _ = fmt.Fprint(p.out, frame.String())
-	p.display.rows, p.display.width, p.display.height = len(lines), width, height
+	p.display.rows, p.display.paymentRows, p.display.width, p.display.height = len(lines), paymentRows, width, height
 }
 
 // A QR must be displayed whole. On shorter/narrower terminals retain the text

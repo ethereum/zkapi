@@ -395,7 +395,7 @@ func waitAndDeposit(ctx context.Context, service guidedFundingService, initial z
 				}
 			}
 			if !retrying {
-				setupProgress(ui, "Could not refresh the funding quote; retrying without authorizing a transaction.")
+				setupProgress(ui, "Couldn't refresh Ethereum fees just now; still waiting for your ETH and retrying. Nothing was sent.")
 				retrying = true
 			}
 			lastProgress = ""

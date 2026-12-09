@@ -675,7 +675,7 @@ func TestGuidedFundingRefreshFailurePreservesVisibleBalanceWithoutApproval(t *te
 	err := guidedFunding(context.Background(), f, "20", u, func(context.Context) error { return context.Canceled })
 	if !errors.Is(err, context.Canceled) || f.approveCalls+u.continues+u.confirms != 0 ||
 		!strings.Contains(u.String(), "account already has 0.00010 ETH") ||
-		!strings.Contains(u.String(), "Could not refresh the funding quote") {
+		!strings.Contains(u.String(), "Couldn't refresh Ethereum fees just now") {
 		t.Fatal("refresh failure hid the last balance or authorized a transaction", err)
 	}
 }
