@@ -670,16 +670,16 @@ func finishGuidedWithdrawal(ctx context.Context, service guidedWithdrawalService
 			}
 			return nil
 		case "withdrawal_pending", "confirming":
-			progress = "Withdrawing: waiting for Ethereum finality, usually about 15 minutes. You can leave this running; Ctrl+C keeps your progress."
+			progress = stageLine("Withdrawal", 1, "waiting for Ethereum finality, about 15 min")
 		case "op_built", "op_submitted", "forward_op_built", "forward_op_submitted":
-			progress = "Withdrawing: sent; waiting for Ethereum finality, usually about 15 minutes. You can leave this running; Ctrl+C keeps your progress."
+			progress = stageLine("Withdrawal", 1, "waiting for Ethereum finality, about 15 min")
 		case "quoted":
 			// Approved, not yet signed: the next resume builds and sends it
 			// within the authorization.
 			if !usableAuthorization(state) {
 				return errors.New("withdrawal needs attention; run zkapi-clientd config --menu to recover it; a reverted transaction is never retried automatically")
 			}
-			progress = "Sending the approved withdrawal within its maximum fee; this can take a few minutes. Ctrl+C preserves progress."
+			progress = stageLine("Withdrawal", 0, "sending within the approved maximum fee")
 		case "gasless_refused":
 			if !state.GaslessRetryable {
 				clearSetupProgress(ui)
@@ -777,4 +777,17 @@ func shortETH(wei string, roundUp bool) string {
 		text = strings.TrimSuffix(strings.TrimRight(text, "0"), ".")
 	}
 	return text
+}
+
+// stageLine is the live progress line for sending ETH: three stages, the
+// current one described. The live display adds the elapsed time and the
+// Ctrl+C hint beneath it, so the line stays short.
+//
+//	Withdrawal   ✓ Approved  ·  ● Sent: waiting for Ethereum finality, about 15 min  ·  ○ Done
+func stageLine(title string, current int, detail string) string {
+	parts := []string{"✓ Approved", "● Sent: " + detail, "○ Done"}
+	if current == 0 {
+		parts[1] = "● Sending: " + detail
+	}
+	return title + "   " + strings.Join(parts, "  ·  ")
 }

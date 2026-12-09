@@ -28,15 +28,39 @@ import (
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/config"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/zkapi"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/sys/unix"
 )
 
 var version = "dev"
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
+	// A blank line after the command and before the prompt returns makes the
+	// output easy to tell apart in a terminal. Never for pipes or MCP stdio.
+	spaced := spacedTerminalOutput(os.Args[1:])
+	if spaced {
+		fmt.Println()
+	}
+	err := run(os.Args[1:])
+	if spaced {
+		fmt.Println()
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "zkapi-clientd:", err)
+		if spaced {
+			fmt.Fprintln(os.Stderr)
+		}
 		os.Exit(1)
 	}
+}
+
+func spacedTerminalOutput(args []string) bool {
+	for _, arg := range args {
+		if arg == "mcp" {
+			return false
+		}
+	}
+	_, err := unix.IoctlGetWinsize(int(os.Stdout.Fd()), unix.TIOCGWINSZ)
+	return err == nil
 }
 
 func run(args []string) error {

@@ -150,8 +150,10 @@ func runPublicReturn(ctx context.Context, c config.Config, args []string, out io
 		progress := state.Phase + state.Message + state.TransactionHash
 		if guided && (method == http.MethodPost || *resume) {
 			if progress != previous {
+				ui := out.(setupUIWriter).ui
 				switch state.Phase {
 				case "complete":
+					clearSetupProgress(ui)
 					fee := ""
 					if state.ActualFeeWei != "" {
 						fee = " (network fee " + feeETH(state.ActualFeeWei) + " ETH)"
@@ -159,7 +161,8 @@ func runPublicReturn(ctx context.Context, c config.Config, args []string, out io
 					fmt.Fprintf(out, "Sent %s ETH to %s%s.\n", shortETH(state.AmountWei, false), state.Destination, fee)
 				case "return_pending", "confirming":
 					if previous == "" || !strings.HasPrefix(previous, "return_pending") && !strings.HasPrefix(previous, "confirming") {
-						fmt.Fprintln(out, "Sent. It usually shows in your wallet within a minute or two; this waits for Ethereum finality (about 15 minutes) before marking it done. You can leave this running; Ctrl+C keeps your progress.")
+						fmt.Fprintln(out, "Sent. It usually shows in your wallet within a minute or two.")
+						setupProgress(ui, "%s", stageLine("Return", 1, "waiting for Ethereum finality, about 15 min"))
 					}
 				}
 				previous = progress
