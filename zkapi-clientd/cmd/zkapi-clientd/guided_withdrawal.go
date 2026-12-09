@@ -782,9 +782,9 @@ func shortETH(wei string, roundUp bool) string {
 // stageLine is the live progress for sending ETH: a short checklist with the
 // spinner on the current step. The live display adds the elapsed time below.
 //
-//	  ✓  Approved
-//	  /  Sent · waiting for Ethereum finality, about 15 min
-//	  ○  Done
+//	✓  Approved
+//	/  Sent · waiting for Ethereum finality, about 15 min
+//	○  Done
 func stageLine(current int, detail string) string {
 	steps := []string{"Approved", "Sent · " + detail, "Done"}
 	if current == 0 {
