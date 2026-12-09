@@ -120,11 +120,11 @@ func TestGuidedPayoutWithdrawalApprovesOnceAcrossFeeDrift(t *testing.T) {
 	if len(approved) != 1 || approved[0] != payoutWizardQuote(1).ID || !f.options[0].payout || f.options[0].allowExpensiveGas {
 		t.Fatalf("approved %v with options %+v", approved, f.options)
 	}
-	if len(u.questions) != 1 || !strings.Contains(u.questions[0], "Ethereum address") {
+	if len(u.questions) != 1 || !strings.Contains(u.questions[0], "wallet address") {
 		t.Fatalf("asked more than the destination: %v", u.questions)
 	}
 	output := u.String()
-	for _, want := range []string{"no ETH is needed from this wallet", "Transit account: " + gaslessTestTransit, "Estimated network fee: about 0.000002000000000000 ETH (an estimate; the actual fee may change)", "At most 0.000004000000000000 ETH may be taken from the payout", withdrawalTestDestination + " receives at least 0.000095971000000000 ETH", "This one approval covers this destination, note and transit account; fee changes within this maximum are handled without asking again", "Withdrawal complete: 0.000096671000000000 ETH reached " + withdrawalTestDestination + " after a sponsored network fee of 0.000003300000000000 ETH"} {
+	for _, want := range []string{"To: " + withdrawalTestDestination, "You receive: at least 0.000095971 ETH", "Network fee: about 0.000002 ETH now, at most 0.000004 ETH. It comes out of the amount; you pay nothing extra.", "Withdrawal complete: 0.000096671 ETH reached " + withdrawalTestDestination + " (network fee 0.0000033 ETH, taken from the amount)"} {
 		if !strings.Contains(output, want) {
 			t.Fatalf("missing %q in %s", want, output)
 		}

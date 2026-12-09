@@ -85,7 +85,7 @@ func TestRemainderAfterAPayoutWithdrawal(t *testing.T) {
 			if test.want != "" && !strings.Contains(u.String(), test.want) {
 				t.Fatalf("missing %q in %s", test.want, u.String())
 			}
-			if !strings.Contains(u.String(), "Withdrawal complete: 0.000095971000000000 ETH reached") {
+			if !strings.Contains(u.String(), "Withdrawal complete: 0.000095971 ETH reached") {
 				t.Fatalf("the private withdrawal's result was not shown: %s", u.String())
 			}
 		})

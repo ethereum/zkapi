@@ -126,8 +126,11 @@ func requestPaymentQuote(ctx context.Context, c config.Config, method, path, kin
 	// A kind of "" accepts the withdrawal route's kinds: the withdrawal and
 	// the gasless path's wallet-paid transit transactions.
 	kindAccepted := q.Kind == kind || (kind == "" && (q.Kind == "withdrawal" || zkapi.TransitKind(q.Kind)))
-	if err != nil || q.ChainID != chain || !kindAccepted || !validQuoteID(q.ID) || !fundingAddress(q.Address) || !fundingAddress(q.Contract) || (q.FeePolicy != "low" && q.FeePolicy != "payout") || q.EstimatedGas == 0 || q.GasLimit < q.EstimatedGas || q.ExpiresAt <= time.Now().UnixMilli() {
+	if err != nil || q.ChainID != chain || !kindAccepted || !validQuoteID(q.ID) || !fundingAddress(q.Address) || !fundingAddress(q.Contract) || (q.FeePolicy != "low" && q.FeePolicy != "payout") || q.EstimatedGas == 0 || q.GasLimit < q.EstimatedGas {
 		return q, errors.New("invalid payment quote or network")
+	}
+	if q.ExpiresAt <= time.Now().UnixMilli() {
+		return q, errors.New("this quote has expired; request a fresh one")
 	}
 	if q.FeePolicy == "payout" {
 		// A payout quote: its figures are the operation's, not a top-up.

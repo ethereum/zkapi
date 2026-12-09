@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/config"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/zkapi"
@@ -71,16 +72,34 @@ func withdrawWithRemainder(ctx context.Context, c config.Config, ui setupPrompte
 	if !strings.EqualFold(quote.Destination, destination) || !strings.EqualFold(quote.Address, closed.Address) || quote.ChainID != closed.ChainID {
 		return errors.New("public return quote changed wallet or destination; stopped without approval")
 	}
-	ui.Printf("Returning the remaining public ETH to the same withdrawal destination.\n")
-	printPaymentQuote(setupUIWriter{ui}, quote, "")
-	ok, err := ui.Confirm(ctx, "Authorize returning the remaining public ETH to this destination with the displayed maximum network fee")
-	if err != nil {
-		return err
+	for {
+		ui.Printf("\nThere is also %s ETH left at your receiving address (what you sent beyond the deposit).\n", shortETH(quote.BalanceWei, false))
+		ui.Printf("Send it to %s too? You receive %s ETH; the network fee is at most %s ETH.\n", destination, shortETH(quote.PrincipalWei, false), shortETH(quote.FeeReserveWei, true))
+		ok, err := ui.Confirm(ctx, "Send the leftover ETH to the same wallet")
+		if err != nil {
+			return err
+		}
+		if !ok {
+			ui.Printf("Left it there. Return it any time with %s.\n", publicReturnCommand)
+			return nil
+		}
+		// The prompt can wait for a long time; never approve a stale quote.
+		if time.Now().UnixMilli() < quote.ExpiresAt-5_000 {
+			return runPublicReturn(ctx, c, []string{"--approve", quote.ID}, setupUIWriter{ui})
+		}
+		ui.Printf("That quote expired while waiting, so here is a fresh one.\n")
+		quote, err = requestPaymentQuote(ctx, c, http.MethodPost, "/admin/return/quote", "return", map[string]string{"destination": destination, "amount_wei": ""})
+		if returnBelowFee(err) {
+			ui.Printf("The remaining public ETH no longer covers the network fee of returning it, so nothing was sent; return it later with %s.\n", publicReturnCommand)
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("private withdrawal completed; public return could not be quoted; retry %s: %w", publicReturnCommand, err)
+		}
+		if !strings.EqualFold(quote.Destination, destination) || !strings.EqualFold(quote.Address, closed.Address) || quote.ChainID != closed.ChainID {
+			return errors.New("public return quote changed wallet or destination; stopped without approval")
+		}
 	}
-	if !ok {
-		return errors.New("public return declined; private withdrawal is complete and public ETH remains recoverable with zkapi-clientd withdraw --public")
-	}
-	return runPublicReturn(ctx, c, []string{"--approve", quote.ID}, setupUIWriter{ui})
 }
 
 // returnBelowFee reports the daemon's refusal of a sweep whose balance does

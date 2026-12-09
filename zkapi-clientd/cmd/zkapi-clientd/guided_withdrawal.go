@@ -411,10 +411,7 @@ func waitAndWithdraw(ctx context.Context, service guidedWithdrawalService, initi
 		if frozen == nil {
 			copy := quote
 			frozen = &copy
-			ui.Printf("\nWithdraw %s ETH on %s\nDestination: %s\n", fundingUnits(strconv.FormatUint(quote.Amount, 10), 9), fundingNetwork(quote.ChainID), quote.Destination)
-			if payout {
-				ui.Printf("The network fee is paid from the payout by a sponsored operation; no ETH is needed from this wallet. Transit account: %s\n", quote.TransitAccount)
-			}
+			ui.Printf("\nWithdraw %s ETH\nTo: %s\nNetwork: %s\n", shortETH(gweiToWei(quote.Amount), false), quote.Destination, fundingNetwork(quote.ChainID))
 		}
 		if payout {
 			if accepted == nil || !payoutWithinBound(quote, *accepted) {
@@ -422,8 +419,8 @@ func waitAndWithdraw(ctx context.Context, service guidedWithdrawalService, initi
 				if accepted != nil {
 					ui.Printf("The refreshed quote raises the maximum fee or lowers what %s receives; review the new terms.\n", quote.Destination)
 				}
-				printPayoutTerms(setupUIWriter{ui}, quote)
-				proceed, err := ui.Continue(ctx, "Press Enter to approve this withdrawal, or type cancel")
+				printGuidedPayoutTerms(ui, quote)
+				proceed, err := ui.Continue(ctx, "Press Enter to withdraw, or type cancel")
 				if err != nil {
 					return err
 				}
@@ -662,18 +659,18 @@ func finishGuidedWithdrawal(ctx context.Context, service guidedWithdrawalService
 				return nil
 			}
 			if state.FeePayer == "payout" && state.ReceivedWei != "" {
-				ui.Printf("Withdrawal complete: %s ETH reached %s after a sponsored network fee of %s ETH taken from the payout.\n", fundingUnits(state.ReceivedWei, 18), state.Destination, fundingUnits(zeroIfEmpty(state.ChargedWei), 18))
+				ui.Printf("Withdrawal complete: %s ETH reached %s (network fee %s ETH, taken from the amount).\n", shortETH(state.ReceivedWei, false), state.Destination, shortETH(zeroIfEmpty(state.ChargedWei), true))
 				return nil
 			}
-			ui.Printf("Withdrawal complete: %s ETH sent to %s.\n", fundingUnits(strconv.FormatUint(state.Amount, 10), 9), state.Destination)
+			ui.Printf("Withdrawal complete: %s ETH sent to %s.\n", shortETH(gweiToWei(state.Amount), false), state.Destination)
 			if state.ActualFeeWei != "" {
 				ui.Printf("Network fee: %s ETH.\n", fundingUnits(state.ActualFeeWei, 18))
 			}
 			return nil
 		case "withdrawal_pending", "confirming":
-			progress = "Withdrawal submitted; waiting for Ethereum finality (usually about 15 minutes). Ctrl+C preserves progress."
+			progress = "Withdrawing: waiting for Ethereum finality, usually about 15 minutes. You can leave this running; Ctrl+C keeps your progress."
 		case "op_built", "op_submitted", "forward_op_built", "forward_op_submitted":
-			progress = "Sponsored operation sent to the bundler; waiting for inclusion and Ethereum finality (usually about 15 minutes). Ctrl+C preserves progress."
+			progress = "Withdrawing: sent; waiting for Ethereum finality, usually about 15 minutes. You can leave this running; Ctrl+C keeps your progress."
 		case "quoted":
 			// Approved, not yet signed: the next resume builds and sends it
 			// within the authorization.
@@ -707,4 +704,48 @@ func finishGuidedWithdrawal(ctx context.Context, service guidedWithdrawalService
 		}
 		state = next
 	}
+}
+
+// printGuidedPayoutTerms is the guided form of printPayoutTerms: what
+// arrives, what the fee can be, and the one caveat that needs the user's
+// attention. The CLI quote (withdraw --to) keeps the full technical terms.
+func printGuidedPayoutTerms(ui setupPrompter, q zkapi.AddressPaymentQuote) {
+	maxFee, minNet := payoutBound(q)
+	ui.Printf("You receive: at least %s ETH\n", shortETH(minNet, false))
+	ui.Printf("Network fee: about %s ETH now, at most %s ETH. It comes out of the amount; you pay nothing extra.\n", shortETH(q.ExpectedFeeWei, true), shortETH(maxFee, true))
+	if strings.TrimLeft(q.OwedWei, "0") != "" {
+		ui.Printf("Owed from an earlier sponsored escape, deducted first: %s ETH\n", shortETH(q.OwedWei, true))
+	}
+	if q.PayeeHasCode {
+		ui.Printf("Your address is a smart account. If it cannot accept the ETH directly, the payout is kept for you; claim it with zkapi-clientd withdraw --claim-credit --to %s\n", q.Destination)
+	}
+}
+
+func gweiToWei(gwei uint64) string {
+	return new(big.Int).Mul(new(big.Int).SetUint64(gwei), big.NewInt(1_000_000_000)).String()
+}
+
+// shortETH shows wei as ETH with at most five significant digits, rounded
+// down for amounts received and up for fees, so a short figure never
+// overstates what arrives or understates what may be charged.
+func shortETH(wei string, roundUp bool) string {
+	amount, ok := new(big.Int).SetString(wei, 10)
+	if !ok || amount.Sign() < 0 {
+		return fundingUnits(wei, 18)
+	}
+	if amount.Sign() == 0 {
+		return "0"
+	}
+	if digits := len(amount.String()); digits > 5 {
+		step := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(digits-5)), nil)
+		if roundUp {
+			amount.Add(amount, new(big.Int).Sub(step, big.NewInt(1)))
+		}
+		amount.Quo(amount, step).Mul(amount, step)
+	}
+	text := fundingUnits(amount.String(), 18)
+	if strings.Contains(text, ".") {
+		text = strings.TrimSuffix(strings.TrimRight(text, "0"), ".")
+	}
+	return text
 }
