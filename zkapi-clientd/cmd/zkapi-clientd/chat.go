@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math/big"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -356,7 +357,7 @@ func (s *chatSession) command(ctx context.Context, line string) bool {
 			s.ui.Printf("Switched to %s for this chat. /default %s also saves it.\n\n", id, id)
 		}
 	case "/withdraw":
-		s.ui.Printf("%s\n", s.dim("Withdraw: your whole private balance goes back to your wallet, plus any ETH left at your deposit address. Chat stops afterwards."))
+		s.printWithdrawSummary(ctx)
 		if err := withdrawWithRemainder(ctx, s.c, s.ui); err != nil {
 			if ctx.Err() != nil {
 				return true
@@ -711,4 +712,45 @@ func (l *chatLogFile) Write(p []byte) (int, error) {
 		return len(p), nil // Logs are diagnostic; never fail serving over them.
 	}
 	return l.file.Write(p)
+}
+
+// printWithdrawSummary shows what /withdraw will send back before it asks
+// where to: the private balance, any leftover at the deposit address (when
+// it is worth sending), and the total. Best effort: if either figure cannot
+// be read, it falls back to a plain sentence.
+func (s *chatSession) printWithdrawSummary(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	balance, leftover := new(big.Int), new(big.Int)
+	ok := false
+	if transport, err := relay.NewClient(s.c.RelayURL); err == nil {
+		defer transport.CloseIdleConnections()
+		if wallet, err := zkapi.New(zkConfig(s.c, transport)); err == nil {
+			if state, err := (localGuidedFunding{s.c, wallet}).Readiness(ctx); err == nil {
+				balance.SetString(gweiToWei(state.Balance), 10)
+				ok = true
+			}
+		}
+	}
+	var deposit zkapi.AddressReturnStatus
+	if requestManagementJSON(ctx, s.c, http.MethodGet, "/admin/return", nil, &deposit) == nil {
+		if value, valid := new(big.Int).SetString(deposit.ETHBalance, 10); valid {
+			leftover = value
+		}
+	}
+	// Dust below the cost of sending it is not worth listing.
+	if leftover.Cmp(big.NewInt(100_000_000_000)) < 0 {
+		leftover.SetInt64(0)
+	}
+	if !ok {
+		s.ui.Printf("%s\n", s.dim("Withdraw: your whole private balance goes back to your wallet, plus any ETH left at your deposit address. Chat stops afterwards."))
+		return
+	}
+	printCardTitle(s.ui, "Withdraw everything to your wallet")
+	printCardRow(s.ui, "Balance", shortETH(balance.String(), false)+" ETH")
+	if leftover.Sign() > 0 {
+		printCardRow(s.ui, "Leftover", shortETH(leftover.String(), false)+" ETH at your deposit address")
+		printCardRow(s.ui, "Total", "about "+shortETH(new(big.Int).Add(balance, leftover).String(), false)+" ETH, before network fees")
+	}
+	s.ui.Printf("%s\n", s.dim("Chat stops afterwards."))
 }
