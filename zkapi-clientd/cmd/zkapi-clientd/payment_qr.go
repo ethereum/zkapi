@@ -159,7 +159,7 @@ func printSetupPaymentQR(out io.Writer, q zkapi.AddressPaymentQuote) error {
 		ways, exchange = "Any of these works:", "From an exchange, withdraw to the address below.\n\n"
 	}
 	amount := "at least " + strings.TrimPrefix(paymentSendLine(q), "Send at least: ")
-	_, err = fmt.Fprintf(out, "\nSend at least %s ETH to %s. %s\n\nOn your phone, scan this code with your wallet app:\n%s\n%sOn a computer, open your wallet, choose Send, and enter:\n%s\nNetwork   %s\nSend to\n%s\n\nWaiting for your ETH. This updates by itself when it arrives, usually within a minute.\n",
+	_, err = fmt.Fprintf(out, "\nSend at least %s ETH to %s. %s\n\nOn your phone, scan this code with your wallet app:\n%s\n%sOn a computer, open your wallet, choose Send, and enter:\n%s\nNetwork   %s\nSend to\n%s\n",
 		minimumETH(q.RecommendedTopUpWei), target, ways, qr, exchange, emphasizedPaymentLine("Amount    "+amount), fundingNetwork(q.ChainID), paymentAddressStyle+q.Address+paymentQRReset)
 	return err
 }

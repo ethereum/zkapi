@@ -66,8 +66,8 @@ func TestGuidedDepositRefreshesPaymentInPlaceAndClearsCancelledWait(t *testing.T
 	waits := 0
 	err := waitAndDeposit(ctx, f, initial, u, func(ctx context.Context) error {
 		waits++
-		if u.active != "" || !strings.Contains(u.payments[len(u.payments)-1], "Amount    at least") {
-			t.Fatal("polling must show the payment card without redundant status")
+		if u.active != paymentWaitingStatus || !strings.Contains(u.payments[len(u.payments)-1], "Amount    at least") {
+			t.Fatal("polling must show the payment card under the waiting status")
 		}
 		if waits == 1 && len(u.payments) != 1 {
 			t.Fatal("unchanged rounded amount refreshed payment")
@@ -110,7 +110,7 @@ func TestGuidedDepositRestoresFundingStatusAfterQuoteRetry(t *testing.T) {
 	err := waitAndDeposit(context.Background(), f, initial, u, func(context.Context) error {
 		waits++
 		if waits == 2 {
-			if u.active != "" {
+			if u.active != paymentWaitingStatus {
 				t.Fatal("the recovered quote left a stale retry message visible")
 			}
 			return context.Canceled
@@ -169,8 +169,8 @@ func TestGuidedDepositRestoresWaitAfterFundingFallsBelowApprovedAmount(t *testin
 		return quote, nil
 	}
 	err := waitAndDeposit(context.Background(), f, initial, u, func(context.Context) error {
-		if u.active != "" || !strings.Contains(u.payments[len(u.payments)-1], "Amount    at least") {
-			t.Fatal("balance loss must retain payment instructions without redundant status")
+		if u.active != paymentWaitingStatus || !strings.Contains(u.payments[len(u.payments)-1], "Amount    at least") {
+			t.Fatal("balance loss must retain payment instructions under the waiting status")
 		}
 		return context.Canceled
 	})

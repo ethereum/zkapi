@@ -526,10 +526,13 @@ func showSetupFundingProgress(ui setupPrompter, quote zkapi.AddressPaymentQuote)
 		setupProgress(ui, "Funds available. Receiving account balance: %s ETH.", fundingUnits(quote.BalanceWei, 18))
 		return
 	}
-	// The payment card already shows the amount to send. Also clear a stale
+	// The card shows what to send; the live status under it (spinner and
+	// elapsed time) shows the client is watching. This also replaces a stale
 	// retry message when a refreshed quote becomes available.
-	clearSetupProgress(ui)
+	setupProgress(ui, "%s", paymentWaitingStatus)
 }
+
+const paymentWaitingStatus = "Waiting for your ETH. This updates by itself when it arrives, usually within a minute."
 
 func setupFundingProgressKey(quote zkapi.AddressPaymentQuote) string {
 	return quote.BalanceWei + ":" + quote.ShortfallWei + ":" + quote.FeeReserveWei

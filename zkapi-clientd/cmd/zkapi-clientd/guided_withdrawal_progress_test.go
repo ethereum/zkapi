@@ -27,8 +27,8 @@ func TestGuidedWithdrawalRefreshesFeePaymentInPlace(t *testing.T) {
 	waits := 0
 	err := guidedWithdrawal(context.Background(), f, u, func(context.Context) error {
 		waits++
-		if u.active != "" || !strings.Contains(u.payments[len(u.payments)-1], "Amount    at least") {
-			t.Fatal("fee wait must show payment instructions without redundant status")
+		if u.active != paymentWaitingStatus || !strings.Contains(u.payments[len(u.payments)-1], "Amount    at least") {
+			t.Fatal("fee wait must show payment instructions under the waiting status")
 		}
 		if waits == 3 {
 			return context.Canceled
