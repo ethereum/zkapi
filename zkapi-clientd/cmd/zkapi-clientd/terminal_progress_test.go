@@ -28,7 +28,7 @@ func TestSetupProgressPlainOutputDeduplicatesAndOmitsTerminalControls(t *testing
 
 func TestSetupPaymentViewportNeverShowsPartialQR(t *testing.T) {
 	qr := strings.Repeat(paymentQRColors+strings.Repeat("█", 50)+paymentQRReset+"\n", 26)
-	payment := "Funding address: 0x1234567890\nPrivate deposit: 0.01 ETH\nPhone: scan this code with your wallet app.\n" + qr + "Network: Ethereum Mainnet\nSend: 0.011 ETH\nTo: 0x1234567890\nWallet link: ethereum:0x1234567890@1?value=11000000000000000\n"
+	payment := "Funding address: 0x1234567890\nPrivate deposit: 0.01 ETH\n  Phone      scan this code with your wallet app\n" + qr + "Network: Ethereum Mainnet\nSend: 0.011 ETH\nTo: 0x1234567890\nWallet link: ethereum:0x1234567890@1?value=11000000000000000\n"
 	for _, size := range []struct{ width, height int }{{79, 45}, {79, 20}, {30, 45}, {10, 5}} {
 		lines := setupPaymentLines(payment, size.width, size.height)
 		if len(lines) > size.height {

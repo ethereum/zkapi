@@ -38,7 +38,7 @@ func TestGuidedWithdrawalRefreshesFeePaymentInPlace(t *testing.T) {
 	if !errors.Is(err, context.Canceled) || u.active != "" || f.approveCalls != 0 || u.continues != 0 {
 		t.Fatal("cancelling the fee wait did not stop cleanly")
 	}
-	if len(u.payments) != 2 || strings.Contains(u.String(), "Phone: scan this code") || strings.Contains(u.String(), "Waiting for ETH:") {
+	if len(u.payments) != 2 || strings.Contains(u.String(), "scan this code") || strings.Contains(u.String(), "Waiting for ETH:") {
 		t.Fatal("fee polling appended cards or live status to the permanent transcript")
 	}
 }

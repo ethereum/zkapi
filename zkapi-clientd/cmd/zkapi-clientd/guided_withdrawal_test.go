@@ -136,7 +136,7 @@ func TestGuidedWithdrawalWaitsForFeesAndApprovesFreshQuote(t *testing.T) {
 		t.Fatalf("unexpected calls: ui=%+v service=%+v", u, f)
 	}
 	output := u.String()
-	if strings.Count(output, "Phone: scan this code") != 2 || strings.Count(output, "\nWithdraw ") != 1 || strings.Count(output, "Waiting for ETH:") != 0 {
+	if strings.Count(output, "scan this code") != 2 || strings.Count(output, "\nWithdraw ") != 1 || strings.Count(output, "Waiting for ETH:") != 0 {
 		t.Fatal(output)
 	}
 	for _, forbidden := range []string{"withdrawal quote", "quoted:", "--approve", "Quote expires", "Local signing address"} {
@@ -436,7 +436,7 @@ func TestGuidedWithdrawalQRRefreshOnlyWhenBufferExhausted(t *testing.T) {
 	if err := guidedWithdrawal(context.Background(), f, u, immediateWizardPoll); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Count(u.String(), "Phone: scan this code") != 2 || strings.Count(u.String(), "Waiting for ETH:") != 0 {
+	if strings.Count(u.String(), "scan this code") != 2 || strings.Count(u.String(), "Waiting for ETH:") != 0 {
 		t.Fatal(u.String())
 	}
 }

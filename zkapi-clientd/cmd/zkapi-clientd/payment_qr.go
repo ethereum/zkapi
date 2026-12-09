@@ -147,9 +147,20 @@ func printSetupPaymentQR(out io.Writer, q zkapi.AddressPaymentQuote) error {
 	// Bitmap includes the standard four-module quiet zone. Half blocks preserve
 	// square modules in a normal terminal while keeping the symbol under 80 columns.
 	qr := terminalPaymentQR(code.Bitmap())
-	// The code first, then what to copy: the amount and address sit at the
-	// bottom, next to the waiting status, where the eye already is.
-	_, err = fmt.Fprintf(out, "\nPhone: scan this code with your wallet app.\n%sComputer: in your wallet, choose Send, then paste this address and amount:\n%s\n%s\nNetwork: %s\nWallet link: %s\n\nNext: send it from your wallet. This screen updates by itself when the ETH arrives, usually within a minute.\n", qr, emphasizedPaymentLine(paymentSendLine(q)), "Send to:\n"+paymentAddressStyle+q.Address+paymentQRReset, fundingNetwork(q.ChainID), uri)
+	// Lead with what to send and where, then the ways to send it, then the
+	// details to copy (address last, nearest the waiting status), then what
+	// happens next.
+	target := "your deposit address"
+	if q.Kind != "deposit" {
+		target = "this wallet's signing address for the network fee"
+	}
+	ways := "Two ways:"
+	exchange := ""
+	if q.ChainID == 1 {
+		ways = "Three ways:"
+		exchange = "  Exchange   withdraw from your exchange account to the address below\n"
+	}
+	_, err = fmt.Fprintf(out, "\nSend at least %s ETH to %s. %s\n\n  Phone      scan this code with your wallet app\n%s  Computer   in your wallet, choose Send, then enter the amount and address below\n%s\n%s\nSend to:\n%s\nNetwork: %s\nWallet link: %s\n\nNext: send it from your wallet. This screen updates by itself when the ETH arrives, usually within a minute.\n", minimumETH(q.RecommendedTopUpWei), target, ways, qr, exchange, emphasizedPaymentLine(paymentSendLine(q)), paymentAddressStyle+q.Address+paymentQRReset, fundingNetwork(q.ChainID), uri)
 	return err
 }
 

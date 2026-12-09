@@ -227,7 +227,7 @@ func setupPaymentLines(payment string, width, height int) []string {
 			continue
 		}
 		full = append(full, setupWrapText(plain, width)...)
-		if strings.HasPrefix(plain, "Wallet link: ") || strings.HasPrefix(plain, "Phone: scan this code") {
+		if strings.HasPrefix(plain, "Wallet link: ") || strings.Contains(plain, "scan this code") {
 			continue
 		}
 		compact = append(compact, setupWrapText(plain, width)...)
