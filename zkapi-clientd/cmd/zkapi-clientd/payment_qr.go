@@ -143,7 +143,9 @@ func printSetupPaymentQR(out io.Writer, q zkapi.AddressPaymentQuote) error {
 	// Bitmap includes the standard four-module quiet zone. Half blocks preserve
 	// square modules in a normal terminal while keeping the symbol under 80 columns.
 	qr := terminalPaymentQR(code.Bitmap())
-	_, err = fmt.Fprintf(out, "\n%s\n%s\nNetwork: %s\n\nPhone: scan this code with MetaMask or another Ethereum wallet.\n%sComputer: in MetaMask, choose Send, paste the To address and enter the amount.\nWallet link: %s\n", emphasizedPaymentLine(paymentSendLine(q)), emphasizedPaymentLine("To: "+q.Address), fundingNetwork(q.ChainID), qr, uri)
+	// The code first, then what to copy: the amount and address sit at the
+	// bottom, next to the waiting status, where the eye already is.
+	_, err = fmt.Fprintf(out, "\nPhone: scan this code with MetaMask or another Ethereum wallet.\n%sComputer: in MetaMask, choose Send, then paste this address and amount:\n%s\n%s\nNetwork: %s\nWallet link: %s\n", qr, emphasizedPaymentLine(paymentSendLine(q)), emphasizedPaymentLine("To: "+q.Address), fundingNetwork(q.ChainID), uri)
 	return err
 }
 
