@@ -63,7 +63,7 @@ func TestGuidedWithdrawalRestoresStageAfterInterruptedRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	updates := strings.Join(u.progress, "\n")
-	if strings.Count(updates, "waiting for Ethereum finality") != 2 || !strings.Contains(updates, "temporarily unavailable") || u.active != "" {
+	if strings.Count(updates, "Final confirmation expected in about 15 min") != 2 || !strings.Contains(updates, "temporarily unavailable") || u.active != "" {
 		t.Fatalf("withdrawal stage did not recover after the interruption: %s", updates)
 	}
 	if strings.Contains(u.String(), "waiting") || !strings.Contains(u.String(), "Withdrawal complete:") || f.approveCalls != 0 {
@@ -137,7 +137,7 @@ func TestStageLineMarksSentWithdrawalAsContinuing(t *testing.T) {
 	if strings.Contains(stageLine(0, "sending"), progressContinuesToken) {
 		t.Fatal("a withdrawal that is not sent yet must keep the Ctrl+C to stop hint")
 	}
-	if !strings.Contains(stageLine(1, "waiting for Ethereum finality, about 15 min"), progressContinuesToken) {
+	if !strings.Contains(stageLine(1, "Final confirmation expected in about 15 min"), progressContinuesToken) {
 		t.Fatal("a sent withdrawal must say that closing the terminal does not stop it")
 	}
 }

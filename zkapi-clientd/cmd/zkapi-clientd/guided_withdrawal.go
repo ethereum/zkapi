@@ -670,9 +670,9 @@ func finishGuidedWithdrawal(ctx context.Context, service guidedWithdrawalService
 			}
 			return nil
 		case "withdrawal_pending", "confirming":
-			progress = stageLine(1, "waiting for Ethereum finality, about 15 min")
+			progress = stageLine(1, "Final confirmation expected in about 15 min")
 		case "op_built", "op_submitted", "forward_op_built", "forward_op_submitted":
-			progress = stageLine(1, "waiting for Ethereum finality, about 15 min")
+			progress = stageLine(1, "Final confirmation expected in about 15 min")
 		case "quoted":
 			// Approved, not yet signed: the next resume builds and sends it
 			// within the authorization.
@@ -783,7 +783,7 @@ func shortETH(wei string, roundUp bool) string {
 // spinner on the current step. The live display adds the elapsed time below.
 //
 //	✓  Approved
-//	/  Sent · waiting for Ethereum finality, about 15 min
+//	/  Sent · Final confirmation expected in about 15 min
 //	○  Done
 func stageLine(current int, detail string) string {
 	steps := []string{"Approved", "Sent · " + detail, "Done"}

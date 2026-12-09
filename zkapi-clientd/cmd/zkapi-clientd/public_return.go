@@ -162,7 +162,7 @@ func runPublicReturn(ctx context.Context, c config.Config, args []string, out io
 				case "return_pending", "confirming":
 					if previous == "" || !strings.HasPrefix(previous, "return_pending") && !strings.HasPrefix(previous, "confirming") {
 						fmt.Fprintln(out, "Sent. It usually shows in your wallet within a minute or two.")
-						setupProgress(ui, "%s", stageLine(1, "waiting for Ethereum finality, about 15 min"))
+						setupProgress(ui, "%s", stageLine(1, "Final confirmation expected in about 15 min"))
 					}
 				}
 				previous = progress
