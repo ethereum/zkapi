@@ -220,3 +220,9 @@ func TestChatStepHeaderMarksProgress(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestChatListsNoBatchModels(t *testing.T) {
+	if chatListable("openai/gpt-6.1-terra:batch") || !chatListable("openai/gpt-6.1-terra") {
+		t.Fatal(":batch variants must be left out of the chat model list")
+	}
+}

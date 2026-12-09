@@ -415,12 +415,18 @@ func fetchChatModels(ctx context.Context, c config.Config) ([]chatModel, error) 
 	}
 	var models []chatModel
 	for _, model := range catalog.Data {
-		if config.ValidModelID(model.ID) && model.Budget != 0 {
+		if config.ValidModelID(model.ID) && model.Budget != 0 && chatListable(model.ID) {
 			models = append(models, chatModel{ID: model.ID, Budget: model.Budget})
 		}
 	}
 	sort.Slice(models, func(i, j int) bool { return models[i].ID < models[j].ID })
 	return models, nil
+}
+
+// chatListable leaves out catalog entries that cannot answer a chat message:
+// OpenRouter's :batch variants run as offline batch jobs.
+func chatListable(id string) bool {
+	return !strings.HasSuffix(id, ":batch")
 }
 
 func (s *chatSession) catalogModels(ctx context.Context) ([]chatModel, error) {
