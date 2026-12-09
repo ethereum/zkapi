@@ -153,6 +153,7 @@ func runChat(ctx context.Context, dir string, args []string, ui chatTerminal, ou
 	if ctx.Err() != nil {
 		ui.Printf("\nStopped. Your wallet and balance are saved; run zkapi-clientd chat to continue.\n")
 		session.saveDefault()
+		session.exitNote()
 		return nil
 	}
 	if err != nil && !ended {
@@ -162,7 +163,18 @@ func runChat(ctx context.Context, dir string, args []string, ui chatTerminal, ou
 		return err
 	}
 	session.saveDefault()
+	session.exitNote()
 	return nil
+}
+
+// exitNote says how to get the balance back, since it stays in this profile
+// after chat ends. Only shown once the wallet is funded and chat has run.
+func (s *chatSession) exitNote() {
+	if s.withdrew || s.c.Listen == "" {
+		return
+	}
+	s.ui.Printf("%s\n", s.dim("Your balance stays in this profile. To move it back to your wallet: zkapi-clientd withdraw (or /withdraw in chat)."))
+	showCustomProfileHint(s.dir, s.ui)
 }
 
 type chatMessage struct {
@@ -182,6 +194,7 @@ type chatSession struct {
 	firstRun       bool
 	style          chatStyle
 	steps          [3]string
+	withdrew       bool
 	models         func(context.Context) ([]chatModel, error)
 	catalog        []chatModel
 }
@@ -271,7 +284,7 @@ func (s *chatSession) run(ctx context.Context) error {
 		network = "Sepolia (test network)"
 	}
 	s.ui.Printf("%s\n", s.style.bold("Ready on "+network+". Type a message and press Enter."))
-	s.ui.Printf("%s\n", s.dim("Model "+s.model+" · /model to see or switch models · /help · Ctrl+C to quit"))
+	s.ui.Printf("%s\n", s.dim("Model "+s.model+" · /model to switch · /withdraw to get your ETH back · /help · Ctrl+C to quit"))
 	s.ui.Printf("%s\n\n", s.dim("Other apps can use http://"+s.c.Listen+"/v1 while chat is open (/api for details)."))
 	for {
 		line, err := s.ui.Line(ctx, s.prompt())
@@ -318,6 +331,7 @@ func (s *chatSession) command(ctx context.Context, line string) bool {
 			"/default <id>    use a model and save it as your default when you quit",
 			"/new             start a new conversation",
 			"/balance         show your private balance",
+			"/withdraw        move your balance back to your wallet",
 			"/api             connect another app to this session",
 			"/quit            stop chat and the local API (or Ctrl+C)",
 		}, "\n")))
@@ -341,6 +355,18 @@ func (s *chatSession) command(ctx context.Context, line string) bool {
 		} else {
 			s.ui.Printf("Switched to %s for this chat. /default %s also saves it.\n\n", id, id)
 		}
+	case "/withdraw":
+		s.ui.Printf("%s\n", s.dim("This moves your whole private balance to an Ethereum address you choose (for example your MetaMask address), then returns any ETH left at the receiving address. Chat stops afterwards."))
+		if err := withdrawWithRemainder(ctx, s.c, s.ui); err != nil {
+			if ctx.Err() != nil {
+				return true
+			}
+			s.ui.Printf("Withdrawal stopped: %s\nYour progress is saved; type /withdraw again, or run zkapi-clientd withdraw later.\n\n", err)
+			return false
+		}
+		s.withdrew = true
+		s.ui.Printf("\n%s\n", s.style.bold("Done: your balance is on its way to your wallet. Chat stops here; run zkapi-clientd chat to fund it again."))
+		return true
 	case "/new":
 		s.history = nil
 		s.ui.Printf("Started a new conversation.\n\n")
