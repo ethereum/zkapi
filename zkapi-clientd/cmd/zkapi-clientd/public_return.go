@@ -101,6 +101,7 @@ func runPublicReturn(ctx context.Context, c config.Config, args []string, out io
 	if err != nil {
 		return err
 	}
+	_, guided := out.(setupUIWriter)
 	if destination != "" {
 		q, err := requestPaymentQuote(ctx, c, http.MethodPost, "/admin/return/quote", "return", map[string]string{"destination": destination, "amount_wei": amount})
 		if err != nil {
@@ -109,7 +110,9 @@ func runPublicReturn(ctx context.Context, c config.Config, args []string, out io
 		if !strings.EqualFold(q.Destination, destination) || (amount != "" && q.PrincipalWei != amount) {
 			return errors.New("return quote changed the destination or amount")
 		}
-		printPublicReturnQuote(out, q)
+		if !guided {
+			printPublicReturnQuote(out, q)
+		}
 		return nil
 	}
 	path, method := "/admin/return", http.MethodGet
@@ -122,7 +125,9 @@ func runPublicReturn(ctx context.Context, c config.Config, args []string, out io
 		if q.ID != *approve {
 			return errors.New("the saved return quote changed; review a fresh quote")
 		}
-		printPublicReturnQuote(out, q)
+		if !guided {
+			printPublicReturnQuote(out, q)
+		}
 		destination, amount = q.Destination, q.PrincipalWei
 		path, method, body = "/admin/return/approve", http.MethodPost, map[string]string{"quote_id": *approve}
 	}
@@ -143,7 +148,23 @@ func runPublicReturn(ctx context.Context, c config.Config, args []string, out io
 			return errors.New("public return response changed the approved amount or destination; stopped polling")
 		}
 		progress := state.Phase + state.Message + state.TransactionHash
-		if progress != previous {
+		if guided && (method == http.MethodPost || *resume) {
+			if progress != previous {
+				switch state.Phase {
+				case "complete":
+					fee := ""
+					if state.ActualFeeWei != "" {
+						fee = " (network fee " + shortETH(state.ActualFeeWei, true) + " ETH)"
+					}
+					fmt.Fprintf(out, "Sent %s ETH to %s%s.\n", shortETH(state.AmountWei, false), state.Destination, fee)
+				case "return_pending", "confirming":
+					if previous == "" || !strings.HasPrefix(previous, "return_pending") && !strings.HasPrefix(previous, "confirming") {
+						fmt.Fprintln(out, "Sending: waiting for Ethereum to confirm, usually under a minute.")
+					}
+				}
+				previous = progress
+			}
+		} else if progress != previous {
 			fmt.Fprintf(out, "%s public ETH return\nSigning address: %s\nAvailable: %s ETH\n%s: %s\n", fundingNetwork(chain), state.Address, fundingUnits(state.ETHBalance, 18), state.Phase, state.Message)
 			if state.TransactionHash != "" {
 				fmt.Fprintln(out, "Transaction:", state.TransactionHash)

@@ -147,9 +147,10 @@ func printLeftoverReceipt(ui setupPrompter, closed zkapi.AddressWithdrawalStatus
 	if sent == "" {
 		sent = gweiToWei(closed.Amount)
 	}
+	amounts := alignedETH(shortETH(sent, false), shortETH(quote.BalanceWei, false))
 	rows := [][2]string{
-		{shortETH(sent, false) + " ETH", "private balance        ✓ sent to " + shortAddress(destination)},
-		{shortETH(quote.BalanceWei, false) + " ETH", "left over from setup   not sent yet"},
+		{amounts[0] + " ETH", "private balance        ✓ sent to " + shortAddress(destination)},
+		{amounts[1] + " ETH", "left over from setup   not sent yet"},
 	}
 	width := 0
 	for _, row := range rows {
@@ -160,4 +161,25 @@ func printLeftoverReceipt(ui setupPrompter, closed zkapi.AddressWithdrawalStatus
 		ui.Printf("  %*s   %s\n", width, row[0], row[1])
 	}
 	ui.Printf("%s\n", "The leftover is what your setup payment didn't need. Sending it costs at most "+shortETH(quote.FeeReserveWei, true)+" ETH in network fees.")
+}
+
+// alignedETH pads short ETH figures to the same number of decimals, so a
+// column of amounts lines up: 0.0121000 above 0.0078994.
+func alignedETH(values ...string) []string {
+	decimals := 0
+	for _, value := range values {
+		if _, fraction, ok := strings.Cut(value, "."); ok {
+			decimals = max(decimals, len(fraction))
+		}
+	}
+	out := make([]string, len(values))
+	for i, value := range values {
+		whole, fraction, _ := strings.Cut(value, ".")
+		if decimals == 0 {
+			out[i] = whole
+			continue
+		}
+		out[i] = whole + "." + fraction + strings.Repeat("0", decimals-len(fraction))
+	}
+	return out
 }

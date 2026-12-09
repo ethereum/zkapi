@@ -138,7 +138,7 @@ func runConfigActionWithUSD(ctx context.Context, dir string, c config.Config, ac
 	default:
 		return errors.New("unknown configuration action")
 	}
-	err := guidedStart(ctx, dir, startOptions{prepared: &c, setupOnly: true, quietStartup: action == "withdraw", usd: usd}, ui, out, runtime)
+	err := guidedStart(ctx, dir, startOptions{prepared: &c, setupOnly: true, quietStartup: action == "withdraw" || action == "return", usd: usd}, ui, out, runtime)
 	if err != nil {
 		return err
 	}
@@ -147,7 +147,7 @@ func runConfigActionWithUSD(ctx context.Context, dir string, c config.Config, ac
 		showClientConnection(c, ui)
 		ui.Printf("Next: run zkapi-clientd chat to send your first message, or zkapi-clientd serve to serve other apps.\n")
 		showCustomProfileHint(dir, ui)
-	} else if action != "withdraw" {
+	} else if action == "repair" {
 		ui.Printf("\nWallet operation complete. Run zkapi-clientd config --setup to check readiness before serving.\n")
 	}
 	return nil
@@ -167,11 +167,15 @@ func configurePayment(ctx context.Context, c config.Config, action string, ui se
 		ui.Printf("Resuming the saved signed public ETH return.\n")
 		return runPublicReturn(ctx, c, []string{"--resume"}, out)
 	}
-	destination, err := ui.Ask(ctx, "Return public ETH to Ethereum address", "")
+	if fundingBalance(state.ETHBalance) && state.ETHBalance != "0" {
+		ui.Printf("%s ETH is at your deposit address (%s), where you sent ETH during setup.\n", shortETH(state.ETHBalance, false), shortAddress(state.Address))
+	}
+	ui.Printf("Where should it go? Paste your wallet address; it starts with 0x.\nIn MetaMask, click your account name at the top to copy it.\n")
+	destination, err := ui.Ask(ctx, "Your wallet address", "")
 	if err != nil {
 		return err
 	}
-	amount, err := ui.Ask(ctx, "Amount in ETH, or all to return the available balance after fees", "all")
+	amount, err := ui.Ask(ctx, "How much ETH to send (or all, after the network fee)", "all")
 	if err != nil {
 		return err
 	}
@@ -197,13 +201,13 @@ func configurePayment(ctx context.Context, c config.Config, action string, ui se
 	}
 	// Display the very quote whose ID is authorized, even if an earlier quote
 	// was replaced concurrently. Approval endpoints re-check its exact binding.
-	printPaymentQuote(out, quote, "")
-	approved, err := ui.Confirm(ctx, "Authorize this destination, fixed amount, and maximum network fee")
+	ui.Printf("\nSend %s ETH to your wallet\nFrom: your deposit address %s\nTo: %s\nNetwork fee: at most %s ETH\n", shortETH(quote.PrincipalWei, false), shortAddress(quote.Address), quote.Destination, shortETH(quote.FeeReserveWei, true))
+	approved, err := ui.Confirm(ctx, "Send it")
 	if err != nil {
 		return err
 	}
 	if !approved {
-		return errors.New("payment was not authorized; saved progress is preserved")
+		return errors.New("nothing was sent; the ETH stays at your deposit address")
 	}
 	return runPublicReturn(ctx, c, []string{"--approve", quote.ID}, out)
 }
