@@ -73,9 +73,9 @@ func withdrawWithRemainder(ctx context.Context, c config.Config, ui setupPrompte
 		return errors.New("public return quote changed wallet or destination; stopped without approval")
 	}
 	for {
-		ui.Printf("\nThere is also %s ETH left at your receiving address (what you sent beyond the deposit).\n", shortETH(quote.BalanceWei, false))
-		ui.Printf("Send it to %s too? You receive %s ETH; the network fee is at most %s ETH.\n", destination, shortETH(quote.PrincipalWei, false), shortETH(quote.FeeReserveWei, true))
-		ok, err := ui.Confirm(ctx, "Send the leftover ETH to the same wallet")
+		ui.Printf("\nLeftover: %s ETH from your payment is still in the account you paid into.\n", shortETH(quote.BalanceWei, false))
+		ui.Printf("Send it back to your wallet (%s)? The network fee is tiny: at most %s ETH.\n", shortAddress(destination), shortETH(quote.FeeReserveWei, true))
+		ok, err := ui.Continue(ctx, "Press Enter to send it back, or type no to leave it there")
 		if err != nil {
 			return err
 		}
@@ -129,4 +129,12 @@ func remainderAction(closed zkapi.AddressWithdrawalStatus, state zkapi.AddressRe
 		return "empty", nil
 	}
 	return "quote", nil
+}
+
+// shortAddress keeps an address recognisable in a sentence: 0x870b…F1F3.
+func shortAddress(address string) string {
+	if len(address) <= 12 {
+		return address
+	}
+	return address[:6] + "…" + address[len(address)-4:]
 }

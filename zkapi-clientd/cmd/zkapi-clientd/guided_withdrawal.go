@@ -717,7 +717,7 @@ func printGuidedPayoutTerms(ui setupPrompter, q zkapi.AddressPaymentQuote) {
 		ui.Printf("Owed from an earlier sponsored escape, deducted first: %s ETH\n", shortETH(q.OwedWei, true))
 	}
 	if q.PayeeHasCode {
-		ui.Printf("Your address is a smart account. If it cannot accept the ETH directly, the payout is kept for you; claim it with zkapi-clientd withdraw --claim-credit --to %s\n", q.Destination)
+		ui.Printf("Your wallet is a smart account, so in rare cases the ETH can't be delivered straight to it. If that happens it is kept safe for you, and this tool shows how to collect it.\n")
 	}
 }
 
