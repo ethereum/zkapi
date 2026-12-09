@@ -145,7 +145,7 @@ func printSetupPaymentQR(out io.Writer, q zkapi.AddressPaymentQuote) error {
 	qr := terminalPaymentQR(code.Bitmap())
 	// The code first, then what to copy: the amount and address sit at the
 	// bottom, next to the waiting status, where the eye already is.
-	_, err = fmt.Fprintf(out, "\nPhone: scan this code with MetaMask or another Ethereum wallet.\n%sComputer: in MetaMask, choose Send, then paste this address and amount:\n%s\n%s\nNetwork: %s\nWallet link: %s\n", qr, emphasizedPaymentLine(paymentSendLine(q)), "Send to:\n"+emphasizedPaymentLine(q.Address), fundingNetwork(q.ChainID), uri)
+	_, err = fmt.Fprintf(out, "\nPhone: scan this code with your wallet app.\n%sComputer: in your wallet, choose Send, then paste this address and amount:\n%s\n%s\nNetwork: %s\nWallet link: %s\n", qr, emphasizedPaymentLine(paymentSendLine(q)), "Send to:\n"+emphasizedPaymentLine(q.Address), fundingNetwork(q.ChainID), uri)
 	return err
 }
 
