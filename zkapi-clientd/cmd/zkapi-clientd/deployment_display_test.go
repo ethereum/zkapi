@@ -136,9 +136,11 @@ func TestEarlierDeploymentWarningsNeverAskOrBlock(t *testing.T) {
 	if err := guidedFunding(ctx, f, "", u, immediateWizardPoll); err == nil || !strings.Contains(err.Error(), "declined") {
 		t.Fatalf("guided funding: %v", err)
 	}
-	warning, address := strings.Index(u.String(), "WARNING: "+warnings[0]), strings.Index(u.String(), "Fund your deposit address below")
-	if warning < 0 || address < 0 || warning > address || u.asks != 1 {
-		t.Fatalf("the warning did not precede the new funding address:\n%s", u.String())
+	// The fixture is already funded, so no "fund your deposit address" line
+	// appears; the warning must still come before the deposit card.
+	warning, deposit := strings.Index(u.String(), "WARNING: "+warnings[0]), strings.Index(u.String(), "into your private balance")
+	if warning < 0 || deposit < 0 || warning > deposit || u.asks != 1 {
+		t.Fatalf("the warning did not precede the new deposit:\n%s", u.String())
 	}
 	// A saved deposit shows no new address and repeats nothing.
 	saved := newWizardFixture()
