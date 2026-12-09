@@ -44,12 +44,12 @@ func TestConfigureDefaultPromptsThenShowsTwentyDollarPayment(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "declined") || service.quoteCalls != 2 || service.approveCalls+service.resumeCalls != 0 {
 		t.Fatal("default config did not wait for funding before declining the deposit", err)
 	}
-	for _, want := range []string{"Deposit size in USD, converted once to ETH (network fees are extra) [20]:", "Selected deposit: $20", "To:", "Phone: scan this code", "?value=760000000000000", "config --edit", "config --menu", "Send at least: 0.00076 ETH", "Funds available. Receiving account balance: 0.001000000000000000 ETH.", "Press Enter to continue with this deposit, or type cancel:"} {
+	for _, want := range []string{"Deposit size in USD, converted once to ETH (network fees are extra) [20]:", "Selected deposit: $20", "Send to:", "Phone: scan this code", "?value=760000000000000", "config --edit", "config --menu", "Send at least: 0.00076 ETH", "Funds available. Receiving account balance: 0.001000000000000000 ETH.", "Press Enter to continue with this deposit, or type cancel:"} {
 		if !strings.Contains(output.String(), want) {
 			t.Fatalf("payment display missing %q", want)
 		}
 	}
-	if strings.Index(output.String(), "Deposit size in USD") > strings.Index(output.String(), "To:") {
+	if strings.Index(output.String(), "Deposit size in USD") > strings.Index(output.String(), "Send to:") {
 		t.Fatal("payment shown before amount selection")
 	}
 	if strings.Index(output.String(), "Send at least:") > strings.Index(output.String(), "Funds available.") || strings.Index(output.String(), "Funds available.") > strings.Index(output.String(), "Press Enter to continue with this deposit") {
