@@ -73,9 +73,8 @@ func withdrawWithRemainder(ctx context.Context, c config.Config, ui setupPrompte
 		return errors.New("public return quote changed wallet or destination; stopped without approval")
 	}
 	for {
-		ui.Printf("\nLeftover: %s ETH is still at your deposit address (%s), where you sent ETH during setup.\n", shortETH(quote.BalanceWei, false), shortAddress(quote.Address))
-		ui.Printf("Send it back to your wallet (%s)? The network fee is tiny: at most %s ETH.\n", shortAddress(destination), shortETH(quote.FeeReserveWei, true))
-		ok, err := ui.Continue(ctx, "Press Enter to send it back, or type no to leave it there")
+		printLeftoverReceipt(ui, closed, quote, destination)
+		ok, err := ui.Continue(ctx, "Press Enter to send it to your wallet too, or type no to keep it")
 		if err != nil {
 			return err
 		}
@@ -137,4 +136,28 @@ func shortAddress(address string) string {
 		return address
 	}
 	return address[:6] + "…" + address[len(address)-4:]
+}
+
+// printLeftoverReceipt shows where the user's ETH is after the private
+// withdrawal: what reached their wallet, and the setup leftover still at the
+// deposit address. Only exact figures; the original payment total is not
+// shown because deposit fees and inference spending are not known here.
+func printLeftoverReceipt(ui setupPrompter, closed zkapi.AddressWithdrawalStatus, quote zkapi.AddressPaymentQuote, destination string) {
+	sent := closed.ReceivedWei
+	if sent == "" {
+		sent = gweiToWei(closed.Amount)
+	}
+	rows := [][2]string{
+		{shortETH(sent, false) + " ETH", "private balance        ✓ sent to " + shortAddress(destination)},
+		{shortETH(quote.BalanceWei, false) + " ETH", "left over from setup   not sent yet"},
+	}
+	width := 0
+	for _, row := range rows {
+		width = max(width, len(row[0]))
+	}
+	ui.Printf("\nYour ETH\n")
+	for _, row := range rows {
+		ui.Printf("  %*s   %s\n", width, row[0], row[1])
+	}
+	ui.Printf("%s\n", "The leftover is what your setup payment didn't need. Sending it costs at most "+shortETH(quote.FeeReserveWei, true)+" ETH in network fees.")
 }
