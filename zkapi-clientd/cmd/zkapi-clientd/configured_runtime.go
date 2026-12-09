@@ -212,7 +212,11 @@ func configurePayment(ctx context.Context, c config.Config, action string, ui se
 }
 
 func printPublicReturnCard(ui setupPrompter, q zkapi.AddressPaymentQuote) {
-	ui.Printf("\nWithdraw %s ETH from your deposit address\nTo: %s\nNetwork: %s\nYou receive: %s ETH\nNetwork fee: at most %s ETH. It comes out of the amount; you pay nothing extra.\n", shortETH(q.BalanceWei, false), q.Destination, fundingNetwork(q.ChainID), shortETH(q.PrincipalWei, false), shortETH(q.FeeReserveWei, true))
+	printCardTitle(ui, "Withdraw "+shortETH(q.BalanceWei, false)+" ETH from your deposit address")
+	printCardRow(ui, "To", q.Destination)
+	printCardRow(ui, "Network", fundingNetwork(q.ChainID))
+	printCardRow(ui, "You receive", shortETH(q.PrincipalWei, false)+" ETH")
+	printCardRow(ui, "Network fee", "at most "+feeETH(q.FeeReserveWei)+" ETH, taken from the amount")
 }
 
 // approvePublicReturn sends the return the user just agreed to. A return

@@ -411,7 +411,9 @@ func waitAndWithdraw(ctx context.Context, service guidedWithdrawalService, initi
 		if frozen == nil {
 			copy := quote
 			frozen = &copy
-			ui.Printf("\nWithdraw %s ETH\nTo: %s\nNetwork: %s\n", shortETH(gweiToWei(quote.Amount), false), quote.Destination, fundingNetwork(quote.ChainID))
+			printCardTitle(ui, "Withdraw "+shortETH(gweiToWei(quote.Amount), false)+" ETH")
+			printCardRow(ui, "To", quote.Destination)
+			printCardRow(ui, "Network", fundingNetwork(quote.ChainID))
 		}
 		if payout {
 			if accepted == nil || !payoutWithinBound(quote, *accepted) {
@@ -659,7 +661,7 @@ func finishGuidedWithdrawal(ctx context.Context, service guidedWithdrawalService
 				return nil
 			}
 			if state.FeePayer == "payout" && state.ReceivedWei != "" {
-				ui.Printf("Withdrawal complete: %s ETH reached %s (network fee %s ETH, taken from the amount).\n", shortETH(state.ReceivedWei, false), state.Destination, shortETH(zeroIfEmpty(state.ChargedWei), true))
+				ui.Printf("Withdrawal complete: %s ETH reached %s (network fee %s ETH, taken from the amount).\n", shortETH(state.ReceivedWei, false), state.Destination, feeETH(zeroIfEmpty(state.ChargedWei)))
 				return nil
 			}
 			ui.Printf("Withdrawal complete: %s ETH sent to %s.\n", shortETH(gweiToWei(state.Amount), false), state.Destination)
@@ -711,14 +713,41 @@ func finishGuidedWithdrawal(ctx context.Context, service guidedWithdrawalService
 // attention. The CLI quote (withdraw --to) keeps the full technical terms.
 func printGuidedPayoutTerms(ui setupPrompter, q zkapi.AddressPaymentQuote) {
 	maxFee, minNet := payoutBound(q)
-	ui.Printf("You receive: at least %s ETH\n", shortETH(minNet, false))
-	ui.Printf("Network fee: about %s ETH now, at most %s ETH. It comes out of the amount; you pay nothing extra.\n", shortETH(q.ExpectedFeeWei, true), shortETH(maxFee, true))
+	printCardRow(ui, "You receive", "at least "+shortETH(minNet, false)+" ETH")
+	printCardRow(ui, "Network fee", "about "+feeETH(q.ExpectedFeeWei)+" ETH, at most "+feeETH(maxFee)+" ETH, taken from the amount")
 	if strings.TrimLeft(q.OwedWei, "0") != "" {
-		ui.Printf("Owed from an earlier sponsored escape, deducted first: %s ETH\n", shortETH(q.OwedWei, true))
+		printCardRow(ui, "Owed", feeETH(q.OwedWei)+" ETH from an earlier sponsored escape, deducted first")
 	}
 	// A smart-account destination needs no warning here: the floor above
 	// already allows for a held payout, and completion explains how to
 	// collect one if delivery fails.
+}
+
+// Cards: a bold title, then aligned rows with dim labels. Styling only
+// appears in an interactive terminal; tests and pipes get plain text.
+func printCardTitle(ui setupPrompter, title string) {
+	ui.Printf("\n%s\n", promptStyle(ui).bold(title))
+}
+
+func printCardRow(ui setupPrompter, label, value string) {
+	ui.Printf("  %s  %s\n", promptStyle(ui).dim(fmt.Sprintf("%-11s", label)), value)
+}
+
+func promptStyle(ui any) chatStyle {
+	if terminal, ok := ui.(interface{ interactiveOutput() bool }); ok {
+		return chatStyle(terminal.interactiveOutput())
+	}
+	return false
+}
+
+// feeETH shows a fee with two significant digits, rounded up so it never
+// understates what may be charged: 0.000000079276 ETH becomes 0.00000008.
+func feeETH(wei string) string {
+	text := significantETH(wei, true)
+	if strings.Contains(text, ".") {
+		text = strings.TrimSuffix(strings.TrimRight(text, "0"), ".")
+	}
+	return text
 }
 
 func gweiToWei(gwei uint64) string {

@@ -154,7 +154,7 @@ func runPublicReturn(ctx context.Context, c config.Config, args []string, out io
 				case "complete":
 					fee := ""
 					if state.ActualFeeWei != "" {
-						fee = " (network fee " + shortETH(state.ActualFeeWei, true) + " ETH)"
+						fee = " (network fee " + feeETH(state.ActualFeeWei) + " ETH)"
 					}
 					fmt.Fprintf(out, "Sent %s ETH to %s%s.\n", shortETH(state.AmountWei, false), state.Destination, fee)
 				case "return_pending", "confirming":
