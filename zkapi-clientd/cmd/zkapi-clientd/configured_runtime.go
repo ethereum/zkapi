@@ -216,7 +216,7 @@ func printPublicReturnCard(ui setupPrompter, q zkapi.AddressPaymentQuote) {
 	printCardRow(ui, "To", q.Destination)
 	printCardRow(ui, "Network", fundingNetwork(q.ChainID))
 	printCardRow(ui, "You receive", shortETH(q.PrincipalWei, false)+" ETH")
-	printCardRow(ui, "Network fee", "at most "+feeETH(q.FeeReserveWei)+" ETH, taken from the amount")
+	printCardRow(ui, "Network fee", "at most "+feeETH(q.FeeReserveWei)+" ETH, paid out of what you withdraw")
 }
 
 // approvePublicReturn sends the return the user just agreed to. A return

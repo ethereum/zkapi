@@ -124,7 +124,7 @@ func TestGuidedPayoutWithdrawalApprovesOnceAcrossFeeDrift(t *testing.T) {
 		t.Fatalf("asked more than the destination: %v", u.questions)
 	}
 	output := u.String()
-	for _, want := range []string{"  To           " + withdrawalTestDestination, "  You receive  at least 0.000095971 ETH", "  Network fee  about 0.000002 ETH, at most 0.000004 ETH, taken from the amount", "Withdrawal complete: 0.000096671 ETH reached " + withdrawalTestDestination + " (network fee 0.0000033 ETH, taken from the amount)"} {
+	for _, want := range []string{"  To           " + withdrawalTestDestination, "  You receive  at least 0.000095971 ETH", "  Network fee  about 0.000002 ETH, at most 0.000004 ETH, paid out of what you withdraw", "Withdrawal complete: 0.000096671 ETH reached " + withdrawalTestDestination + " (network fee 0.0000033 ETH, paid out of what you withdrew)"} {
 		if !strings.Contains(output, want) {
 			t.Fatalf("missing %q in %s", want, output)
 		}

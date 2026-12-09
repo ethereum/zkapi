@@ -661,7 +661,7 @@ func finishGuidedWithdrawal(ctx context.Context, service guidedWithdrawalService
 				return nil
 			}
 			if state.FeePayer == "payout" && state.ReceivedWei != "" {
-				ui.Printf("Withdrawal complete: %s ETH reached %s (network fee %s ETH, taken from the amount).\n", shortETH(state.ReceivedWei, false), state.Destination, feeETH(zeroIfEmpty(state.ChargedWei)))
+				ui.Printf("Withdrawal complete: %s ETH reached %s (network fee %s ETH, paid out of what you withdrew).\n", shortETH(state.ReceivedWei, false), state.Destination, feeETH(zeroIfEmpty(state.ChargedWei)))
 				return nil
 			}
 			ui.Printf("Withdrawal complete: %s ETH sent to %s.\n", shortETH(gweiToWei(state.Amount), false), state.Destination)
@@ -714,7 +714,7 @@ func finishGuidedWithdrawal(ctx context.Context, service guidedWithdrawalService
 func printGuidedPayoutTerms(ui setupPrompter, q zkapi.AddressPaymentQuote) {
 	maxFee, minNet := payoutBound(q)
 	printCardRow(ui, "You receive", "at least "+shortETH(minNet, false)+" ETH")
-	printCardRow(ui, "Network fee", "about "+feeETH(q.ExpectedFeeWei)+" ETH, at most "+feeETH(maxFee)+" ETH, taken from the amount")
+	printCardRow(ui, "Network fee", "about "+feeETH(q.ExpectedFeeWei)+" ETH, at most "+feeETH(maxFee)+" ETH, paid out of what you withdraw")
 	if strings.TrimLeft(q.OwedWei, "0") != "" {
 		printCardRow(ui, "Owed", feeETH(q.OwedWei)+" ETH from an earlier sponsored escape, deducted first")
 	}
