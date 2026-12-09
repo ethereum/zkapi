@@ -170,24 +170,16 @@ func configurePayment(ctx context.Context, c config.Config, action string, ui se
 	if fundingBalance(state.ETHBalance) && state.ETHBalance != "0" {
 		ui.Printf("%s ETH is at your deposit address (%s), where you sent ETH during setup.\n", shortETH(state.ETHBalance, false), shortAddress(state.Address))
 	}
-	ui.Printf("Where should it go? Paste your wallet address; it starts with 0x.\nIn MetaMask, click your account name at the top to copy it.\n")
+	// Same questions and card as the private withdrawal: where to, then one
+	// approval. The guided return always sends everything after the fee; a
+	// partial amount stays available through withdraw --public --to --amount.
+	ui.Printf("Where should your ETH go? Paste your wallet address (it starts with 0x).\n")
 	destination, err := ui.Ask(ctx, "Your wallet address", "")
-	if err != nil {
-		return err
-	}
-	amount, err := ui.Ask(ctx, "How much ETH to send (or all, after the network fee)", "all")
 	if err != nil {
 		return err
 	}
 	selectedDestination = destination
 	args := []string{"--to", destination}
-	if strings.ToLower(amount) != "all" {
-		selectedAmount, err = parseReturnAmount(amount)
-		if err != nil {
-			return err
-		}
-		args = append(args, "--amount", amount)
-	}
 	if err := runPublicReturn(ctx, c, args, out); err != nil {
 		return err
 	}
@@ -201,8 +193,8 @@ func configurePayment(ctx context.Context, c config.Config, action string, ui se
 	}
 	// Display the very quote whose ID is authorized, even if an earlier quote
 	// was replaced concurrently. Approval endpoints re-check its exact binding.
-	ui.Printf("\nSend %s ETH to your wallet\nFrom: your deposit address %s\nTo: %s\nNetwork fee: at most %s ETH\n", shortETH(quote.PrincipalWei, false), shortAddress(quote.Address), quote.Destination, shortETH(quote.FeeReserveWei, true))
-	approved, err := ui.Confirm(ctx, "Send it")
+	ui.Printf("\nWithdraw %s ETH from your deposit address\nTo: %s\nNetwork: %s\nYou receive: %s ETH\nNetwork fee: at most %s ETH. It comes out of the amount; you pay nothing extra.\n", shortETH(quote.BalanceWei, false), quote.Destination, fundingNetwork(quote.ChainID), shortETH(quote.PrincipalWei, false), shortETH(quote.FeeReserveWei, true))
+	approved, err := ui.Continue(ctx, "Press Enter to withdraw, or type cancel")
 	if err != nil {
 		return err
 	}
