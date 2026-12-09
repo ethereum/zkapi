@@ -73,6 +73,7 @@ func (p *terminalSetupPrompter) Progress(message string) {
 	message = setupPlainText(message)
 	if !p.interactiveOutput() {
 		message = strings.Replace(message, progressSpinToken, "●", 1)
+		message = strings.Replace(message, progressContinuesToken, "", 1)
 		if message != p.display.plainMessage {
 			_, _ = fmt.Fprintln(p.out, message)
 			p.display.plainMessage = message
@@ -174,9 +175,15 @@ func (p *terminalSetupPrompter) renderLocked(statusOnly bool) {
 	if p.display.message != "" {
 		elapsed := int(time.Since(p.display.started).Seconds())
 		spinner := string("|/-\\"[p.display.frame%4])
-		status := spinner + " " + p.display.message
-		if strings.Contains(p.display.message, progressSpinToken) {
-			status = strings.Replace(p.display.message, progressSpinToken, spinner, 1)
+		message := p.display.message
+		hint := "Ctrl+C to stop"
+		if strings.Contains(message, progressContinuesToken) {
+			message = strings.Replace(message, progressContinuesToken, "", 1)
+			hint = "Ctrl+C closes this, but the withdrawal continues"
+		}
+		status := spinner + " " + message
+		if strings.Contains(message, progressSpinToken) {
+			status = strings.Replace(message, progressSpinToken, spinner, 1)
 		}
 		statusLines := setupWrapText(status, columns)
 		// The complete message remains available in normal-width terminals.
@@ -184,7 +191,7 @@ func (p *terminalSetupPrompter) renderLocked(statusOnly bool) {
 		statusLines = statusLines[:min(len(statusLines), max(1, rows-len(lines)-1))]
 		lines = append(lines, statusLines...)
 		if len(lines) < rows {
-			lines = append(lines, setupClipText(fmt.Sprintf("  %d:%02d elapsed · Ctrl+C to stop", elapsed/60, elapsed%60), columns))
+			lines = append(lines, setupClipText(fmt.Sprintf("  %d:%02d elapsed · %s", elapsed/60, elapsed%60, hint), columns))
 		}
 	}
 	if len(lines) > rows {
@@ -278,6 +285,11 @@ func setupWrapText(text string, width int) []string {
 // progressSpinToken marks where a multi-line progress message wants the
 // spinner (on its current step) instead of in front of the first line.
 const progressSpinToken = "{spin}"
+
+// progressContinuesToken marks progress for a transaction already sent to
+// Ethereum: closing the terminal no longer stops anything, so the footer says
+// so instead of "Ctrl+C to stop".
+const progressContinuesToken = "{continues}"
 
 func setupClipText(text string, width int) string {
 	runes := []rune(text)

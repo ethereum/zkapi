@@ -132,3 +132,12 @@ func TestEarlierCreditedEscapePayoutsArePrinted(t *testing.T) {
 		t.Fatalf("the guided withdrawal omitted the credit: %s", u.String())
 	}
 }
+
+func TestStageLineMarksSentWithdrawalAsContinuing(t *testing.T) {
+	if strings.Contains(stageLine(0, "sending"), progressContinuesToken) {
+		t.Fatal("a withdrawal that is not sent yet must keep the Ctrl+C to stop hint")
+	}
+	if !strings.Contains(stageLine(1, "waiting for Ethereum finality, about 15 min"), progressContinuesToken) {
+		t.Fatal("a sent withdrawal must say that closing the terminal does not stop it")
+	}
+}

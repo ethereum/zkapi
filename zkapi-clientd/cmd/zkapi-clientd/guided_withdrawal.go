@@ -801,5 +801,10 @@ func stageLine(current int, detail string) string {
 		}
 		lines[i] = "  " + marker + "  " + step
 	}
-	return strings.Join(lines, "\n")
+	text := strings.Join(lines, "\n")
+	if current >= 1 {
+		// Sent: Ctrl+C only stops watching; the withdrawal still completes.
+		text += progressContinuesToken
+	}
+	return text
 }
