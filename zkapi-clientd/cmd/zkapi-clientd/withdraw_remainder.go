@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/config"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/zkapi"
@@ -82,22 +81,15 @@ func withdrawWithRemainder(ctx context.Context, c config.Config, ui setupPrompte
 			ui.Printf("Left it there. Return it any time with %s.\n", publicReturnCommand)
 			return nil
 		}
-		// The prompt can wait for a long time; never approve a stale quote.
-		if time.Now().UnixMilli() < quote.ExpiresAt-5_000 {
-			return runPublicReturn(ctx, c, []string{"--approve", quote.ID}, setupUIWriter{ui})
-		}
-		ui.Printf("That quote expired while waiting, so here is a fresh one.\n")
-		quote, err = requestPaymentQuote(ctx, c, http.MethodPost, "/admin/return/quote", "return", map[string]string{"destination": destination, "amount_wei": ""})
+		fresh, review, err := approvePublicReturn(ctx, c, ui, destination, quote)
 		if returnBelowFee(err) {
-			ui.Printf("The remaining public ETH no longer covers the network fee of returning it, so nothing was sent; return it later with %s.\n", publicReturnCommand)
+			ui.Printf("The leftover no longer covers the network fee of sending it, so nothing was sent; return it later with %s.\n", publicReturnCommand)
 			return nil
 		}
-		if err != nil {
-			return fmt.Errorf("private withdrawal completed; public return could not be quoted; retry %s: %w", publicReturnCommand, err)
+		if err != nil || !review {
+			return err
 		}
-		if !strings.EqualFold(quote.Destination, destination) || !strings.EqualFold(quote.Address, closed.Address) || quote.ChainID != closed.ChainID {
-			return errors.New("public return quote changed wallet or destination; stopped without approval")
-		}
+		quote = fresh
 	}
 }
 

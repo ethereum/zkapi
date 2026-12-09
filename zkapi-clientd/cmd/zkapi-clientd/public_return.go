@@ -56,7 +56,7 @@ func printPublicReturnQuote(out io.Writer, q zkapi.AddressPaymentQuote) {
 func runPublicReturn(ctx context.Context, c config.Config, args []string, out io.Writer) (result error) {
 	submitted := false
 	defer func() {
-		if result != nil && submitted {
+		if result != nil && submitted && !strings.Contains(result.Error(), "no transaction was sent") {
 			result = fmt.Errorf("%w; recover saved progress with zkapi-clientd config --menu, choose return, and use the same --config-dir", result)
 		}
 	}()

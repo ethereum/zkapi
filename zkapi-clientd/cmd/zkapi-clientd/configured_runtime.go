@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net/http"
 	"strings"
 	"time"
@@ -193,13 +194,62 @@ func configurePayment(ctx context.Context, c config.Config, action string, ui se
 	}
 	// Display the very quote whose ID is authorized, even if an earlier quote
 	// was replaced concurrently. Approval endpoints re-check its exact binding.
-	ui.Printf("\nWithdraw %s ETH from your deposit address\nTo: %s\nNetwork: %s\nYou receive: %s ETH\nNetwork fee: at most %s ETH. It comes out of the amount; you pay nothing extra.\n", shortETH(quote.BalanceWei, false), quote.Destination, fundingNetwork(quote.ChainID), shortETH(quote.PrincipalWei, false), shortETH(quote.FeeReserveWei, true))
-	approved, err := ui.Continue(ctx, "Press Enter to withdraw, or type cancel")
-	if err != nil {
-		return err
+	for {
+		printPublicReturnCard(ui, quote)
+		approved, err := ui.Continue(ctx, "Press Enter to withdraw, or type cancel")
+		if err != nil {
+			return err
+		}
+		if !approved {
+			return errors.New("nothing was sent; the ETH stays at your deposit address")
+		}
+		fresh, review, err := approvePublicReturn(ctx, c, ui, selectedDestination, quote)
+		if err != nil || !review {
+			return err
+		}
+		quote = fresh
 	}
-	if !approved {
-		return errors.New("nothing was sent; the ETH stays at your deposit address")
+}
+
+func printPublicReturnCard(ui setupPrompter, q zkapi.AddressPaymentQuote) {
+	ui.Printf("\nWithdraw %s ETH from your deposit address\nTo: %s\nNetwork: %s\nYou receive: %s ETH\nNetwork fee: at most %s ETH. It comes out of the amount; you pay nothing extra.\n", shortETH(q.BalanceWei, false), q.Destination, fundingNetwork(q.ChainID), shortETH(q.PrincipalWei, false), shortETH(q.FeeReserveWei, true))
+}
+
+// approvePublicReturn sends the return the user just agreed to. A return
+// quote lasts only seconds (it pins the current Ethereum fees), so the one on
+// screen has often expired by the time Enter is pressed: take a fresh quote
+// and approve it without asking again when its maximum fee is no higher than
+// the one shown (so what arrives is no less). A higher fee returns
+// review=true so the caller shows the new card. A fee reading that fails
+// with nothing sent is retried twice.
+func approvePublicReturn(ctx context.Context, c config.Config, ui setupPrompter, destination string, shown zkapi.AddressPaymentQuote) (zkapi.AddressPaymentQuote, bool, error) {
+	for attempt := 1; ; attempt++ {
+		fresh, err := requestPaymentQuote(ctx, c, http.MethodPost, "/admin/return/quote", "return", map[string]string{"destination": destination, "amount_wei": ""})
+		if err == nil {
+			if !strings.EqualFold(fresh.Destination, destination) || !strings.EqualFold(fresh.Address, shown.Address) || fresh.ChainID != shown.ChainID {
+				return fresh, false, errors.New("the return changed wallet or destination; nothing was sent")
+			}
+			if weiAbove(fresh.FeeReserveWei, shown.FeeReserveWei) {
+				ui.Printf("Ethereum fees rose since this was shown, so please check the new numbers.\n")
+				return fresh, true, nil
+			}
+			err = runPublicReturn(ctx, c, []string{"--approve", fresh.ID}, setupUIWriter{ui})
+			if err == nil {
+				return fresh, false, nil
+			}
+		}
+		if ctx.Err() != nil || attempt >= 3 || !strings.Contains(err.Error(), "no transaction was sent") {
+			return fresh, false, err
+		}
+		ui.Printf("Couldn't read Ethereum fees just now; nothing was sent. Trying again in a few seconds...\n")
+		if err := waitFundingPoll(ctx); err != nil {
+			return fresh, false, err
+		}
 	}
-	return runPublicReturn(ctx, c, []string{"--approve", quote.ID}, out)
+}
+
+func weiAbove(a, b string) bool {
+	x, okA := new(big.Int).SetString(a, 10)
+	y, okB := new(big.Int).SetString(b, 10)
+	return !okA || !okB || x.Cmp(y) > 0
 }
