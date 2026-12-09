@@ -73,7 +73,7 @@ func withdrawWithRemainder(ctx context.Context, c config.Config, ui setupPrompte
 		return errors.New("public return quote changed wallet or destination; stopped without approval")
 	}
 	for {
-		ui.Printf("\nLeftover: %s ETH from your payment is still in the account you paid into.\n", shortETH(quote.BalanceWei, false))
+		ui.Printf("\nLeftover: %s ETH is still at your deposit address (%s), where you sent ETH during setup.\n", shortETH(quote.BalanceWei, false), shortAddress(quote.Address))
 		ui.Printf("Send it back to your wallet (%s)? The network fee is tiny: at most %s ETH.\n", shortAddress(destination), shortETH(quote.FeeReserveWei, true))
 		ok, err := ui.Continue(ctx, "Press Enter to send it back, or type no to leave it there")
 		if err != nil {

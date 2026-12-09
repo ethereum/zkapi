@@ -716,9 +716,9 @@ func printGuidedPayoutTerms(ui setupPrompter, q zkapi.AddressPaymentQuote) {
 	if strings.TrimLeft(q.OwedWei, "0") != "" {
 		ui.Printf("Owed from an earlier sponsored escape, deducted first: %s ETH\n", shortETH(q.OwedWei, true))
 	}
-	if q.PayeeHasCode {
-		ui.Printf("Your wallet is a smart account, so in rare cases the ETH can't be delivered straight to it. If that happens it is kept safe for you, and this tool shows how to collect it.\n")
-	}
+	// A smart-account destination needs no warning here: the floor above
+	// already allows for a held payout, and completion explains how to
+	// collect one if delivery fails.
 }
 
 func gweiToWei(gwei uint64) string {

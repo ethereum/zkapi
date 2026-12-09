@@ -356,7 +356,7 @@ func (s *chatSession) command(ctx context.Context, line string) bool {
 			s.ui.Printf("Switched to %s for this chat. /default %s also saves it.\n\n", id, id)
 		}
 	case "/withdraw":
-		s.ui.Printf("%s\n", s.dim("Withdraw: your whole private balance goes back to your wallet, plus any ETH left at the receiving address. Chat stops afterwards."))
+		s.ui.Printf("%s\n", s.dim("Withdraw: your whole private balance goes back to your wallet, plus any ETH left at your deposit address. Chat stops afterwards."))
 		if err := withdrawWithRemainder(ctx, s.c, s.ui); err != nil {
 			if ctx.Err() != nil {
 				return true
