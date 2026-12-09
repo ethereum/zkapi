@@ -66,7 +66,7 @@ func TestGuidedDepositRefreshesPaymentInPlaceAndClearsCancelledWait(t *testing.T
 	waits := 0
 	err := waitAndDeposit(ctx, f, initial, u, func(ctx context.Context) error {
 		waits++
-		if u.active != "" || !strings.Contains(u.payments[len(u.payments)-1], "Send at least:") {
+		if u.active != "" || !strings.Contains(u.payments[len(u.payments)-1], "Amount    at least") {
 			t.Fatal("polling must show the payment card without redundant status")
 		}
 		if waits == 1 && len(u.payments) != 1 {
@@ -83,7 +83,7 @@ func TestGuidedDepositRefreshesPaymentInPlaceAndClearsCancelledWait(t *testing.T
 	if len(u.payments) != 2 || strings.Contains(u.String(), "scan this code") || strings.Contains(u.String(), "Payment information updated") || strings.Contains(u.String(), "Waiting for ETH:") {
 		t.Fatal("polling appended payment cards or status to the permanent transcript")
 	}
-	if !strings.Contains(u.payments[1], "Payment information updated") || !strings.Contains(u.payments[1], "Send at least: 0.00078 ETH") || !strings.Contains(u.payments[1], "Wallet link:") {
+	if !strings.Contains(u.payments[1], "Payment information updated") || !strings.Contains(u.payments[1], "Amount    at least 0.00078 ETH") || !strings.Contains(u.payments[1], "Send to") {
 		t.Fatal("refreshed payment lost its usable transfer instructions")
 	}
 }
@@ -169,7 +169,7 @@ func TestGuidedDepositRestoresWaitAfterFundingFallsBelowApprovedAmount(t *testin
 		return quote, nil
 	}
 	err := waitAndDeposit(context.Background(), f, initial, u, func(context.Context) error {
-		if u.active != "" || !strings.Contains(u.payments[len(u.payments)-1], "Send at least:") {
+		if u.active != "" || !strings.Contains(u.payments[len(u.payments)-1], "Amount    at least") {
 			t.Fatal("balance loss must retain payment instructions without redundant status")
 		}
 		return context.Canceled

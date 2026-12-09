@@ -171,7 +171,7 @@ func TestGuidedFundingWaitsForMoneyThenApprovesFreshFixedQuote(t *testing.T) {
 	if f.approveCalls != 1 || f.resumeCalls != 1 || f.quoteCalls != 5 || polls != 3 || u.confirms != 0 || u.continues != 1 || u.asks != 1 {
 		t.Fatalf("unexpected flow: %+v polls=%d UI=%+v", f, polls, u)
 	}
-	for _, want := range []string{"Send to:", "Send at least:", "Funds available.", "Deposit confirmed.", "Private balance:"} {
+	for _, want := range []string{"Send to", "Amount    at least", "Funds available.", "Deposit confirmed.", "Private balance:"} {
 		if !strings.Contains(u.String(), want) {
 			t.Fatalf("missing %q", want)
 		}
@@ -592,9 +592,8 @@ func TestGuidedFundingPartialPaymentsAndFeesUpdateWithoutPrompting(t *testing.T)
 		t.Fatal("waiting did not poll automatically", err)
 	}
 	for _, want := range []string{
-		"Send at least: 0.00076 ETH",
-		"Send at least: 0.00066 ETH (account already has 0.00010 ETH)",
-		"?value=660000000000000",
+		"Amount    at least 0.00076 ETH",
+		"Amount    at least 0.00066 ETH (account already has 0.00010 ETH)",
 	} {
 		if !strings.Contains(u.String(), want) {
 			t.Fatalf("missing updated payment information %q", want)

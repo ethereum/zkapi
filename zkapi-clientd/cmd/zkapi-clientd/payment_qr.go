@@ -147,20 +147,20 @@ func printSetupPaymentQR(out io.Writer, q zkapi.AddressPaymentQuote) error {
 	// Bitmap includes the standard four-module quiet zone. Half blocks preserve
 	// square modules in a normal terminal while keeping the symbol under 80 columns.
 	qr := terminalPaymentQR(code.Bitmap())
-	// Lead with what to send and where, then the ways to send it, then the
-	// details to copy (address last, nearest the waiting status), then what
-	// happens next.
+	// Lead with what to send and where; then each way to send it, with what
+	// that way needs directly under it; then a status line. Everything is
+	// flush left so triple-clicking the address copies it with no spaces.
 	target := "your deposit address"
 	if q.Kind != "deposit" {
 		target = "this wallet's signing address for the network fee"
 	}
-	ways := "Two ways:"
-	exchange := ""
+	ways, exchange := "Either way works:", ""
 	if q.ChainID == 1 {
-		ways = "Three ways:"
-		exchange = "  Exchange   withdraw from your exchange account to the address below\n"
+		ways, exchange = "Any of these works:", "From an exchange, withdraw to the address below.\n\n"
 	}
-	_, err = fmt.Fprintf(out, "\nSend at least %s ETH to %s. %s\n\n  Phone      scan this code with your wallet app\n%s  Computer   in your wallet, choose Send, then enter the amount and address below\n%s\n%s\nSend to:\n%s\nNetwork: %s\nWallet link: %s\n\nNext: send it from your wallet. This screen updates by itself when the ETH arrives, usually within a minute.\n", minimumETH(q.RecommendedTopUpWei), target, ways, qr, exchange, emphasizedPaymentLine(paymentSendLine(q)), paymentAddressStyle+q.Address+paymentQRReset, fundingNetwork(q.ChainID), uri)
+	amount := "at least " + strings.TrimPrefix(paymentSendLine(q), "Send at least: ")
+	_, err = fmt.Fprintf(out, "\nSend at least %s ETH to %s. %s\n\nOn your phone, scan this code with your wallet app:\n%s\n%sOn a computer, open your wallet, choose Send, and enter:\n%s\nNetwork   %s\nSend to\n%s\n\nWaiting for your ETH. This updates by itself when it arrives, usually within a minute.\n",
+		minimumETH(q.RecommendedTopUpWei), target, ways, qr, exchange, emphasizedPaymentLine("Amount    "+amount), fundingNetwork(q.ChainID), paymentAddressStyle+q.Address+paymentQRReset)
 	return err
 }
 
