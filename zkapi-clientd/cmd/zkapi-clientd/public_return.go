@@ -159,7 +159,7 @@ func runPublicReturn(ctx context.Context, c config.Config, args []string, out io
 					fmt.Fprintf(out, "Sent %s ETH to %s%s.\n", shortETH(state.AmountWei, false), state.Destination, fee)
 				case "return_pending", "confirming":
 					if previous == "" || !strings.HasPrefix(previous, "return_pending") && !strings.HasPrefix(previous, "confirming") {
-						fmt.Fprintln(out, "Sending: waiting for Ethereum to confirm, usually under a minute.")
+						fmt.Fprintln(out, "Sent. It usually shows in your wallet within a minute or two; this waits for Ethereum finality (about 15 minutes) before marking it done. You can leave this running; Ctrl+C keeps your progress.")
 					}
 				}
 				previous = progress
