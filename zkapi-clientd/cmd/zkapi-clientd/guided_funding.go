@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/relay"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/config"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/zkapi"
 )
@@ -53,7 +52,7 @@ func (s localGuidedFunding) Resume(ctx context.Context, amount uint64) (zkapi.Ad
 }
 
 func runGuidedFunding(ctx context.Context, c config.Config, usdText, _ string, ui setupPrompter) error {
-	transport, err := relay.NewClient(c.RelayURL)
+	transport, err := newRelayClient(c)
 	if err != nil {
 		return err
 	}

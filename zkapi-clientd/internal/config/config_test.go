@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/cover"
 )
 
 func TestInitPrivateAndNeverClobbers(t *testing.T) {
@@ -161,6 +163,61 @@ func TestLoadPreservesRelaySelection(t *testing.T) {
 				t.Fatalf("saved relay selection changed: %q, %v", loaded.RelayURL, err)
 			}
 		})
+	}
+}
+
+func TestLoadPreservesShadenetSelection(t *testing.T) {
+	c, err := Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.RelayURL = "shadenet://127.0.0.1:8080"
+	c.ShadenetToken = "tok_123-ABC"
+	if err := Validate(c); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "config")
+	if err := Init(dir, c); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load(dir)
+	if err != nil || loaded.RelayURL != c.RelayURL || loaded.ShadenetToken != c.ShadenetToken {
+		t.Fatalf("saved ShadeNet selection changed: %q/%q, %v", loaded.RelayURL, loaded.ShadenetToken, err)
+	}
+}
+
+func TestValidateShadenet(t *testing.T) {
+	c, err := Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.RelayURL = "shadenet://127.0.0.1:8080"
+	c.ShadenetToken = "tok"
+	if err := Validate(c); err != nil {
+		t.Fatalf("valid ShadeNet config rejected: %v", err)
+	}
+	cases := map[string]func(*Config){
+		"missing token":  func(c *Config) { c.ShadenetToken = "" },
+		"non-loopback":   func(c *Config) { c.RelayURL = "shadenet://10.0.0.1:8080" },
+		"with path":      func(c *Config) { c.RelayURL = "shadenet://127.0.0.1:8080/path" },
+		"with userinfo":  func(c *Config) { c.RelayURL = "shadenet://u:p@127.0.0.1:8080" },
+		"no port":        func(c *Config) { c.RelayURL = "shadenet://127.0.0.1" },
+		"external comp.": func(c *Config) { c.ZKAPI.ExternalCompanion = true },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			bad := c
+			mutate(&bad)
+			if err := Validate(bad); err == nil {
+				t.Fatalf("invalid ShadeNet config accepted: %+v", bad)
+			}
+		})
+	}
+	// Cover traffic still demands Tor and must reject the ShadeNet route.
+	withCover := c
+	withCover.Cover = cover.Config{Rate: 1, Concurrency: 1, URLs: "https://cover.example/static"}
+	if err := Validate(withCover); err == nil {
+		t.Fatal("ShadeNet mode accepted cover traffic settings")
 	}
 }
 

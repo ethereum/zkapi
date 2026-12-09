@@ -26,6 +26,7 @@ import (
 	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/relay"
 	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/server"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/config"
+	"github.com/ethereum/zkapi/zkapi-clientd/internal/shadenet"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/zkapi"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -227,7 +228,8 @@ func initialize(dir string, args []string) error {
 	f := flag.NewFlagSet("init", flag.ContinueOnError)
 	f.StringVar(&c.ZKAPI.Network, "network", c.ZKAPI.Network, "mainnet or sepolia")
 	f.StringVar(&c.VerifierURL, "verifier-url", c.VerifierURL, "verifier HTTPS origin")
-	f.StringVar(&c.RelayURL, "relay-url", c.RelayURL, "Wisp, socks5://IP:PORT, or conversation-isolated tor://IP:PORT (default: direct HTTPS)")
+	f.StringVar(&c.RelayURL, "relay-url", c.RelayURL, "Wisp, socks5://IP:PORT, tor://IP:PORT, or shadenet://IP:PORT (default: direct HTTPS)")
+	f.StringVar(&c.ShadenetToken, "shadenet-token", c.ShadenetToken, "token of the local shadenet proxy (required with --relay-url shadenet://IP:PORT)")
 	f.StringVar(&c.Listen, "listen", c.Listen, "loopback IP:port")
 	f.StringVar(&c.ZKAPI.Binary, "zkapi-binary", "", "path to zkapi-walletd wallet/prover")
 	f.StringVar(&c.ZKAPI.ProofSetupDir, "proof-setup-dir", "", "verified deployed circuit proving assets")
@@ -296,7 +298,7 @@ func delegateBackendError(ctx context.Context, err error) error {
 	if errors.As(err, &remote) {
 		switch remote.Code {
 		case "delegation_requires_tor":
-			return &server.BackendError{Status: 412, Code: "delegation_requires_tor", Message: "Delegation requires daemon-native Tor routing; nothing was spent. Run Tor with IsolateSOCKSAuth on its SOCKS port, stop serve, run zkapi-clientd config --relay-url tor://127.0.0.1:9050 (your SOCKS port), then start serve again."}
+			return &server.BackendError{Status: 412, Code: "delegation_requires_tor", Message: "Delegation requires daemon-native Tor routing; nothing was spent. Run Tor with IsolateSOCKSAuth on its SOCKS port, stop serve, run zkapi-clientd config --relay-url tor://127.0.0.1:9050 (your SOCKS port), then start serve again. ShadeNet mode does not support delegation."}
 		case "tor_preparation_failed":
 			return &server.BackendError{Status: 502, Code: "tor_preparation_failed", Message: "The isolated Tor route could not be opened before key acquisition; nothing was spent and no direct fallback was used. Check that Tor is running on the configured SOCKS port with IsolateSOCKSAuth."}
 		case "inference_transport_failed":
@@ -399,7 +401,7 @@ func serveSnapshot(ctx context.Context, dir string, c, expected config.Config, o
 	if !reflect.DeepEqual(saved, expected) {
 		return errors.New("configuration changed before startup; run zkapi-clientd config to review it, then retry serve")
 	}
-	client, err := relay.NewClient(c.RelayURL)
+	client, err := newRelayClient(c)
 	if err != nil {
 		return err
 	}
@@ -439,12 +441,12 @@ func serveSnapshot(ctx context.Context, dir string, c, expected config.Config, o
 	if !c.ZKAPI.ExternalCompanion {
 		// Keep the local HTTPS-only bridge in both routing modes so the
 		// companion cannot follow a redirect to plaintext HTTP.
-		proxy, err := relay.StartConnectProxy(life, c.RelayURL)
+		proxy, err := startCompanionProxy(life, c)
 		if err != nil {
 			return err
 		}
 		defer proxy.Close()
-		cmd, err := zkapi.CompanionCommand(life, zc, zkapi.CompanionConfig{Binary: c.ZKAPI.Binary, SetupDir: c.ZKAPI.ProofSetupDir, StateDir: filepath.Join(dir, "zkapi"), VerifierURL: c.VerifierURL, ProxyURL: proxy.URL, TestnetPassword: password, ExitRPCURL: c.ZKAPI.ExitRPCURL})
+		cmd, err := zkapi.CompanionCommand(life, zc, zkapi.CompanionConfig{Binary: c.ZKAPI.Binary, SetupDir: c.ZKAPI.ProofSetupDir, StateDir: filepath.Join(dir, "zkapi"), VerifierURL: c.VerifierURL, ProxyURL: proxy.URL(), TestnetPassword: password, ExitRPCURL: c.ZKAPI.ExitRPCURL})
 		if err != nil {
 			return err
 		}
@@ -532,6 +534,8 @@ func serveSnapshot(ctx context.Context, dir string, c, expected config.Config, o
 	transport := "direct HTTPS (network proxy off)"
 	if relay.IsTor(c.RelayURL) {
 		transport = "Tor required (conversation isolation; IsolateSOCKSAuth required on Tor)"
+	} else if shadenet.IsShadenet(c.RelayURL) {
+		transport = "ShadeNet proxy required (local CONNECT proxy; no direct fallback)"
 	} else if strings.HasPrefix(c.RelayURL, "socks5://") {
 		transport = "SOCKS5 proxy required"
 	} else if c.RelayURL != "" {
@@ -613,7 +617,7 @@ func status(ctx context.Context, dir string, c config.Config, out, warnings io.W
 		return errors.New("local service is running but its active mode could not be authenticated; restart it with the current client and configuration")
 	}
 	result["backend"] = c.Backend
-	client, _ := relay.NewClient(c.RelayURL)
+	client, _ := newRelayClient(c)
 	result["network"] = c.ZKAPI.Network
 	result["billing_asset"] = "native_eth"
 	result["billing_unit"] = "gwei"

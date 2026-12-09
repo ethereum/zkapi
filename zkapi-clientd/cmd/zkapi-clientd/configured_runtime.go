@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/relay"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/config"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/zkapi"
 )
@@ -73,7 +72,7 @@ func (w setupUIWriter) Write(p []byte) (int, error) {
 func checkConfiguredZKAPI(ctx context.Context, c config.Config, _, _ string, ui setupPrompter) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	client, err := relay.NewClient(c.RelayURL)
+	client, err := newRelayClient(c)
 	if err != nil {
 		return err
 	}

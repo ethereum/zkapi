@@ -6,7 +6,6 @@ import (
 	"os"
 	"time"
 
-	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/relay"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/config"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/zkapi"
 )
@@ -27,7 +26,7 @@ func checkSepoliaAccess(ctx context.Context, dir string, c config.Config, _ setu
 	if err != nil {
 		return err
 	}
-	client, err := relay.NewClient(c.RelayURL)
+	client, err := newRelayClient(c)
 	if err != nil {
 		return err
 	}
@@ -41,7 +40,7 @@ func configureSepoliaAccess(ctx context.Context, dir string, c config.Config, ui
 	if c.ZKAPI.Network != "sepolia" {
 		return nil
 	}
-	client, err := relay.NewClient(c.RelayURL)
+	client, err := newRelayClient(c)
 	if err != nil {
 		return err
 	}

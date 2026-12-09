@@ -8,7 +8,6 @@ import (
 	"io"
 	"sort"
 
-	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/relay"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/config"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/zkapi"
 )
@@ -37,7 +36,7 @@ func runModels(ctx context.Context, dir string, c config.Config, command string,
 	if command == "set-model" && (len(args) != 1 || !config.ValidModelID(args[0])) {
 		return errors.New("usage: set-model MODEL (or --clear)")
 	}
-	transport, err := relay.NewClient(c.RelayURL)
+	transport, err := newRelayClient(c)
 	if err != nil {
 		return err
 	}

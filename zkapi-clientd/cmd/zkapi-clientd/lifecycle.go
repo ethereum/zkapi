@@ -6,7 +6,6 @@ import (
 	"math/big"
 	"strconv"
 
-	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/relay"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/config"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/zkapi"
 )
@@ -51,7 +50,7 @@ func recommendedDeposit(modelUnits uint64, feeWei string, minimum uint64) (uint6
 }
 
 func ensureServeFunding(ctx context.Context, c config.Config, _, _ string, ui setupPrompter) error {
-	transport, err := relay.NewClient(c.RelayURL)
+	transport, err := newRelayClient(c)
 	if err != nil {
 		return err
 	}

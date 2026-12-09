@@ -47,7 +47,8 @@ web search even when the chat default enables it; `:online` models are refused.
 
 In the daemon, each delegation:
 
-- requires explicit Tor mode (`relay_url` `tor://IP:PORT`); otherwise it fails
+- requires explicit Tor mode (`relay_url` `tor://IP:PORT`; `shadenet://` does
+  not qualify); otherwise it fails
   with `delegation_requires_tor` before queueing, model policy or any lease;
 - creates a fresh random SOCKS authentication identity and opens the isolated
   route before acquiring a lease (`tor_preparation_failed` spends nothing);

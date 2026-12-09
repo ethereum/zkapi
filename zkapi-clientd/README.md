@@ -42,6 +42,15 @@ resource you control or have permission to poll. Requires authenticated `tor://`
 routing; no wallet credit, prompt content or inference identities are used.
 Disabled by default. See [limits, setup and privacy caveats](docs/COVER_TRAFFIC.md).
 
+## ShadeNet routing
+
+`config --relay-url shadenet://127.0.0.1:9403 --shadenet-token TOKEN` sends
+destination HTTPS through a local ShadeNet CONNECT proxy instead of Tor:
+one shared Basic credential, numeric loopback only, remote DNS, verified TLS,
+no direct fallback. Unlike explicit Tor mode there is no per-conversation
+isolation, and cover traffic stays Tor-only. See [ShadeNet](docs/CLI_ZKAPI.md#shadenet)
+and [PRIVACY.md](docs/PRIVACY.md).
+
 ## Optional prompt rewriter
 
 `config --rewriter-url http://localhost:8012 --rewriter-model qwen3.8-flash-next`

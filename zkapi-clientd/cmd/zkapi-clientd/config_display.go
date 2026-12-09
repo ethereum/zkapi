@@ -36,6 +36,7 @@ func printSavedConfig(dir string, out io.Writer) error {
 	values["org_url"] = c.OrgURL
 	values["management_token"] = redactCredential(c.ManagementToken)
 	values["api_key"] = redactCredential(c.APIKey)
+	values["shadenet_token"] = redactCredential(c.ShadenetToken)
 	values["vault_protocol"] = protocol
 	if c.BillingMode == "" {
 		values["billing_mode"] = "metered"

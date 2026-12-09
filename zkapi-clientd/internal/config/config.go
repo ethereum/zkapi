@@ -17,6 +17,7 @@ import (
 	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/cover"
 	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/relay"
 	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/rewriter"
+	"github.com/ethereum/zkapi/zkapi-clientd/internal/shadenet"
 )
 
 // Compatible requests share a provider credential within this fixed window,
@@ -93,8 +94,12 @@ type Config struct {
 	Backend               string `json:"backend"`           // fixed to zkapi; retained for existing profile compatibility
 	OrgURL                string `json:"org_url,omitempty"` // legacy profile field; unused
 	VerifierURL           string `json:"verifier_url"`
-	RelayURL              string `json:"relay_url"` // empty: direct; wss: Wisp; socks5: proxy; tor: conversation isolation
-	Concurrency           int    `json:"concurrency"`
+	RelayURL              string `json:"relay_url"` // empty: direct; wss: Wisp; socks5: proxy; tor: conversation isolation; shadenet: local ShadeNet proxy
+	// ShadenetToken is the local shadenet proxy's credential, required when
+	// relay_url is shadenet://. It stays in this private config file beside
+	// bridge_token and api_key and is never printed or logged.
+	ShadenetToken string `json:"shadenet_token,omitempty"`
+	Concurrency   int    `json:"concurrency"`
 	// BillingMode is "metered" (the default when empty) or "ticket":
 	// fixed-price tickets that settle when bought and run concurrently.
 	BillingMode string `json:"billing_mode,omitempty"`
@@ -221,11 +226,21 @@ func Validate(c Config) error {
 			return errors.New("verifier_url must be an HTTPS origin without credentials, query, or path")
 		}
 	}
-	if _, err := relay.NewClient(c.RelayURL); err != nil {
+	if shadenet.IsShadenet(c.RelayURL) {
+		if _, err := shadenet.Endpoint(c.RelayURL); err != nil {
+			return err
+		}
+		if err := shadenet.ValidateToken(c.ShadenetToken); err != nil {
+			return err
+		}
+	} else if _, err := relay.NewClient(c.RelayURL); err != nil {
 		return err
 	}
 	if relay.IsTor(c.RelayURL) && c.ZKAPI.ExternalCompanion {
 		return errors.New("Tor mode requires the managed companion so payment traffic uses the configured Tor bridge")
+	}
+	if shadenet.IsShadenet(c.RelayURL) && c.ZKAPI.ExternalCompanion {
+		return errors.New("ShadeNet mode requires the managed companion so payment traffic uses the configured ShadeNet proxy")
 	}
 	if c.ZKAPI.Network != "mainnet" && c.ZKAPI.Network != "sepolia" {
 		return errors.New("ZKAPI network must be mainnet or sepolia")
