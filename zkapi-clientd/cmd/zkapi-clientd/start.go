@@ -255,6 +255,11 @@ type startOptions struct {
 	// wallet is ready. Daemon logs go to chatLog instead of the terminal.
 	chat    func(context.Context, config.Config) error
 	chatLog io.Writer
+	// binary and proofs name the wallet companion and proving assets for a
+	// new profile (development builds); briefNetwork skips the long
+	// deployment line when the caller already names the network.
+	binary, proofs string
+	briefNetwork   bool
 }
 
 func parseStartOptions(args []string) (startOptions, error) {
@@ -337,6 +342,12 @@ func prepareStartConfig(ctx context.Context, dir string, options startOptions, u
 	c.VerifierURL = config.DefaultVerifierURL(c.ZKAPI.Network)
 	if options.listen != "" {
 		c.Listen = options.listen
+	}
+	if options.binary != "" {
+		c.ZKAPI.Binary = options.binary
+	}
+	if options.proofs != "" {
+		c.ZKAPI.ProofSetupDir = options.proofs
 	}
 	if err := ctx.Err(); err != nil {
 		return c, err
@@ -454,7 +465,7 @@ func guidedStart(ctx context.Context, dir string, options startOptions, ui setup
 	if options.model != "" {
 		ui.Printf("The legacy --model option does not affect funding; select a model on each inference request.\n")
 	}
-	if !options.quietStartup {
+	if !options.quietStartup && !options.briefNetwork {
 		ui.Printf("Network: %s.\n", deploymentSummary(c.ZKAPI.Network))
 	}
 	// Guided funding repeats these before it shows a new funding address.

@@ -39,6 +39,8 @@ func parseChatOptions(args []string) (chatOptions, error) {
 	f.StringVar(&o.start.network, "network", "", "mainnet or sepolia; needed only the first time")
 	f.StringVar(&o.start.usd, "usd", "", "deposit size in USD for a new deposit (skips the question)")
 	f.StringVar(&o.model, "model", "", "model for this chat (default: the saved default model)")
+	f.StringVar(&o.start.binary, "zkapi-binary", "", "new profiles only: path to the zkapi-walletd companion (development builds)")
+	f.StringVar(&o.start.proofs, "proof-setup-dir", "", "new profiles only: path to the matching proving assets (development builds)")
 	f.Usage = func() {
 		fmt.Fprintln(f.Output(), "Usage: zkapi-clientd chat [--network mainnet|sepolia] [--usd AMOUNT] [--model MODEL]\nSets up and funds the wallet if needed, starts the local API, then chats in this terminal.\nThe API stays available to other apps while chat is open. Ctrl+C or /quit stops both.")
 		f.PrintDefaults()
@@ -55,6 +57,15 @@ func parseChatOptions(args []string) (chatOptions, error) {
 	if o.start.usd != "" {
 		if _, err := parseFundingAmountForAsset(o.start.usd, 6, "USD"); err != nil {
 			return o, err
+		}
+	}
+	for _, path := range []*string{&o.start.binary, &o.start.proofs} {
+		if *path != "" {
+			absolute, err := filepath.Abs(*path)
+			if err != nil {
+				return o, err
+			}
+			*path = absolute
 		}
 	}
 	if o.model != "" && !chatModelID(o.model) {
@@ -74,13 +85,34 @@ func runChat(ctx context.Context, dir string, args []string, ui chatTerminal, ou
 	if err != nil {
 		return err
 	}
+	style := chatStyle(false)
+	if terminal, ok := ui.(interface{ interactiveOutput() bool }); ok {
+		style = chatStyle(terminal.interactiveOutput())
+	}
 	_, statErr := os.Lstat(filepath.Join(dir, "config.json"))
 	firstRun := errors.Is(statErr, os.ErrNotExist)
 	if firstRun {
-		ui.Printf("zkAPI chat · first-time setup\n")
-		ui.Printf("Three steps to your first message:\n  1  Choose a network and unlock it\n  2  Fund your private balance\n  3  Chat\n\n")
-		ui.Printf("━━ 1 of 3 · Choose a network and unlock it\n")
+		first := "Choose a network"
+		switch options.start.network {
+		case "sepolia":
+			first = "Unlock Sepolia"
+		case "mainnet":
+			first = "Set up your wallet"
+		}
+		ui.Printf("\n%s\n", style.bold("zkAPI chat · first-time setup"))
+		ui.Printf("%s\n", style.dim("Three steps to your first message:"))
+		ui.Printf("  %s  %s\n", style.accent("1"), first)
+		ui.Printf("  %s\n", style.dim("2  Fund your private balance"))
+		ui.Printf("  %s\n", style.dim("3  Chat"))
+		ui.Printf("\n%s\n", style.accent("━━ 1 of 3 · "+first))
+		if options.start.binary == "" && options.start.proofs == "" && options.start.network != "" {
+			if binary, proofs := siblingDevCompanion(options.start.network); binary != "" {
+				options.start.binary, options.start.proofs = binary, proofs
+				ui.Printf("%s\n", style.dim("Using the development wallet companion next to this binary."))
+			}
+		}
 	}
+	options.start.briefNetwork = true
 
 	runtime := startRuntime{
 		testnet: prepareSepoliaAccess,
@@ -94,18 +126,16 @@ func runChat(ctx context.Context, dir string, args []string, ui chatTerminal, ou
 	fund := runtime.fund
 	runtime.fund = func(ctx context.Context, c config.Config, usd, model string, ui setupPrompter) error {
 		if firstRun {
-			ui.Printf("\n━━ 2 of 3 · Fund your private balance\n")
+			ui.Printf("\n%s\n", style.accent("━━ 2 of 3 · Fund your private balance"))
+			ui.Printf("%s\n", style.dim("You pay for messages from a private balance. Fund it once:"))
 			if c.ZKAPI.Network == "sepolia" {
-				ui.Printf("Sepolia ETH is free test money. The dollar amount only sets how much test ETH to send.\n")
+				ui.Printf("%s\n", style.dim("Sepolia ETH is free test money; the dollar amount only sets how much test ETH to send."))
 			}
 		}
 		return fund(ctx, c, usd, model, ui)
 	}
 
-	session := &chatSession{dir: dir, ui: ui, out: out, firstRun: firstRun, model: options.model, client: &http.Client{}}
-	if styled, ok := ui.(interface{ interactiveOutput() bool }); ok {
-		session.styled = styled.interactiveOutput()
-	}
+	session := &chatSession{dir: dir, ui: ui, out: out, firstRun: firstRun, model: options.model, client: &http.Client{}, style: style}
 	ended := false
 	options.start.chatLog = &chatLogFile{path: filepath.Join(dir, "chat.log")}
 	options.start.chat = func(ctx context.Context, c config.Config) error {
@@ -121,6 +151,9 @@ func runChat(ctx context.Context, dir string, args []string, ui chatTerminal, ou
 		return nil
 	}
 	if err != nil && !ended {
+		if strings.Contains(err.Error(), "companion is not installed") {
+			return fmt.Errorf("%w\nWith a development build, start a new profile with chat --zkapi-binary PATH --proof-setup-dir PATH, or keep zkapi-walletd-<network>-dev next to this binary", err)
+		}
 		return err
 	}
 	session.saveDefault()
@@ -142,14 +175,47 @@ type chatSession struct {
 	pendingDefault string
 	history        []chatMessage
 	firstRun       bool
-	styled         bool
+	style          chatStyle
 }
 
-func (s *chatSession) dim(text string) string {
-	if !s.styled {
+func (s *chatSession) dim(text string) string { return s.style.dim(text) }
+
+// chatStyle adds ANSI styling only when output is an interactive terminal.
+// 256-colour codes, since macOS Terminal does not render 24-bit colour.
+type chatStyle bool
+
+func (s chatStyle) wrap(code, text string) string {
+	if !s || text == "" {
 		return text
 	}
-	return "\x1b[2m" + text + "\x1b[0m"
+	return "\x1b[" + code + "m" + text + "\x1b[0m"
+}
+
+func (s chatStyle) dim(text string) string    { return s.wrap("2", text) }
+func (s chatStyle) bold(text string) string   { return s.wrap("1", text) }
+func (s chatStyle) accent(text string) string { return s.wrap("1;38;5;141", text) }
+
+// siblingDevCompanion finds a development companion built next to this binary
+// (bin/zkapi-walletd-<network>-dev) and the repository's development proving
+// setup, as docs/DEVELOPMENT.md lays them out. Both must exist.
+func siblingDevCompanion(network string) (string, string) {
+	executable, err := os.Executable()
+	if err != nil {
+		return "", ""
+	}
+	if resolved, err := filepath.EvalSymlinks(executable); err == nil {
+		executable = resolved
+	}
+	dir := filepath.Dir(executable)
+	binary := filepath.Join(dir, "zkapi-walletd-"+network+"-dev")
+	proofs := filepath.Clean(filepath.Join(dir, "..", "..", "protocol", "setup", "v2-concession-dev"))
+	if info, err := os.Stat(binary); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+		return "", ""
+	}
+	if info, err := os.Stat(proofs); err != nil || !info.IsDir() {
+		return "", ""
+	}
+	return binary, proofs
 }
 
 func (s *chatSession) prompt() string {
@@ -157,7 +223,7 @@ func (s *chatSession) prompt() string {
 	if i := strings.LastIndex(name, "/"); i >= 0 {
 		name = name[i+1:]
 	}
-	return name + " › "
+	return s.style.accent(name+" ›") + " "
 }
 
 func (s *chatSession) run(ctx context.Context) error {
@@ -168,11 +234,15 @@ func (s *chatSession) run(ctx context.Context) error {
 		s.model = chatStarterModel
 	}
 	if s.firstRun {
-		s.ui.Printf("\n━━ 3 of 3 · Chat\n")
+		s.ui.Printf("\n%s\n", s.style.accent("━━ 3 of 3 · Chat"))
 	} else {
 		s.ui.Printf("\n")
 	}
-	s.ui.Printf("Ready. Type a message and press Enter.\n")
+	network := "Ethereum mainnet"
+	if s.c.ZKAPI.Network == "sepolia" {
+		network = "Sepolia (test network)"
+	}
+	s.ui.Printf("%s\n", s.style.bold("Ready on "+network+". Type a message and press Enter."))
 	s.ui.Printf("%s\n", s.dim("Model "+s.model+" · /model to switch · /help for commands · Ctrl+C to quit"))
 	s.ui.Printf("%s\n\n", s.dim("Other apps can use http://"+s.c.Listen+"/v1 while chat is open (/api for details)."))
 	for {

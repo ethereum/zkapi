@@ -93,7 +93,7 @@ func TestChatKeepsHistorySwitchesModelAndQuits(t *testing.T) {
 		t.Fatalf("second request = %+v", second)
 	}
 	text := ui.output.String()
-	for _, want := range []string{"Ready. Type a message", "gpt-4.1-mini › ", "pong\n", "claude-sonnet-4.5 › "} {
+	for _, want := range []string{"Type a message and press Enter.", "gpt-4.1-mini › ", "pong\n", "claude-sonnet-4.5 › "} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("output lacks %q:\n%s", want, text)
 		}
