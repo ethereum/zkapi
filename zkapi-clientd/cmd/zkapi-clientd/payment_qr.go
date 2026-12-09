@@ -14,6 +14,13 @@ import (
 const paymentQRColors = "\x1b[38;2;0;0;0;48;2;255;255;255m"
 const paymentQRReset = "\x1b[0m"
 
+// paymentEmphasis marks the lines a payer acts on (amount and address) bold.
+// Like the QR colours it is generated locally and is the only styling the
+// payment display keeps; plain output strips it.
+const paymentEmphasis = "\x1b[1m"
+
+func emphasizedPaymentLine(line string) string { return paymentEmphasis + line + paymentQRReset }
+
 // paymentRequestURI uses only the public top-up from an authenticated payment
 // quote. ERC-681 value is integer wei, including the quoted fee buffer after
 // subtracting ETH already at the funding address, never the vault principal.
@@ -136,7 +143,7 @@ func printSetupPaymentQR(out io.Writer, q zkapi.AddressPaymentQuote) error {
 	// Bitmap includes the standard four-module quiet zone. Half blocks preserve
 	// square modules in a normal terminal while keeping the symbol under 80 columns.
 	qr := terminalPaymentQR(code.Bitmap())
-	_, err = fmt.Fprintf(out, "\n%s\nNetwork: %s\nTo: %s\n\nPhone: scan this code with MetaMask or another Ethereum wallet.\n%sComputer: in MetaMask, choose Send, paste the To address and enter the amount.\nWallet link: %s\n", paymentSendLine(q), fundingNetwork(q.ChainID), q.Address, qr, uri)
+	_, err = fmt.Fprintf(out, "\n%s\n%s\nNetwork: %s\n\nPhone: scan this code with MetaMask or another Ethereum wallet.\n%sComputer: in MetaMask, choose Send, paste the To address and enter the amount.\nWallet link: %s\n", emphasizedPaymentLine(paymentSendLine(q)), emphasizedPaymentLine("To: "+q.Address), fundingNetwork(q.ChainID), qr, uri)
 	return err
 }
 

@@ -219,6 +219,12 @@ func setupPaymentLines(payment string, width, height int) []string {
 			continue
 		}
 		plain := setupPlainText(line)
+		if strings.HasPrefix(line, paymentEmphasis) && utf8.RuneCountInString(plain) <= width {
+			// Amount and address stay bold when they fit on one line.
+			full = append(full, line)
+			compact = append(compact, line)
+			continue
+		}
 		full = append(full, setupWrapText(plain, width)...)
 		if strings.HasPrefix(plain, "Wallet link: ") || strings.HasPrefix(plain, "Phone: scan this code") {
 			continue
@@ -269,7 +275,7 @@ func setupClipText(text string, width int) string {
 // Only locally generated QR colors are retained by the renderer. Plain logs
 // and status messages cannot inject terminal control sequences.
 func setupPlainText(text string) string {
-	text = strings.ReplaceAll(strings.ReplaceAll(text, paymentQRColors, ""), paymentQRReset, "")
+	text = strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(text, paymentQRColors, ""), paymentQRReset, ""), paymentEmphasis, "")
 	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) && r != '\n' {
 			return -1
