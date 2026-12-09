@@ -125,7 +125,7 @@ func chooseSetupDepositUSD(ctx context.Context, usdText string, ui setupPrompter
 	for {
 		if interactive {
 			var err error
-			usdText, err = ui.Ask(ctx, "Deposit amount in USD (network fees are extra)", setupUSD(defaultSetupDepositMicroUSD))
+			usdText, err = ui.Ask(ctx, "Deposit size in USD, converted once to ETH (network fees are extra)", setupUSD(defaultSetupDepositMicroUSD))
 			if err != nil {
 				return 0, err
 			}
@@ -352,7 +352,7 @@ func waitAndDeposit(ctx context.Context, service guidedFundingService, initial z
 	if _, automatic := ui.(automaticDepositUI); automatic {
 		ui.Printf("Watching the receiving account on %s at %s; checking every five seconds. Once enough ETH arrives, serve automatically opens the note. Ctrl+C preserves progress.\n", fundingNetwork(initial.ChainID), initial.Address)
 	} else {
-		ui.Printf("Watching the receiving account on %s at %s; checking every five seconds. Once enough ETH arrives, press Enter to continue with the deposit. Ctrl+C preserves progress.\n", fundingNetwork(initial.ChainID), initial.Address)
+		ui.Printf("Watching the receiving account on %s at %s; checking every five seconds. Nothing to press yet: once enough ETH arrives you'll be asked to confirm the deposit. Ctrl+C preserves progress.\n", fundingNetwork(initial.ChainID), initial.Address)
 	}
 	if err := showSetupDeposit(ui, initial); err != nil {
 		return err

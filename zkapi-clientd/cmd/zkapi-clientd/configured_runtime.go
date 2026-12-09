@@ -145,7 +145,7 @@ func runConfigActionWithUSD(ctx context.Context, dir string, c config.Config, ac
 	if action == "setup" || action == "status" {
 		ui.Printf("\nConfiguration ready.\n")
 		showClientConnection(c, ui)
-		ui.Printf("Run zkapi-clientd serve to serve inference.\n")
+		ui.Printf("Next: run zkapi-clientd chat to send your first message, or zkapi-clientd serve to serve other apps.\n")
 		showCustomProfileHint(dir, ui)
 	} else if action != "withdraw" {
 		ui.Printf("\nWallet operation complete. Run zkapi-clientd config --setup to check readiness before serving.\n")

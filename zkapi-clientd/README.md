@@ -75,7 +75,15 @@ wallet operation; concession funding refuses Mainnet, which is not deployed yet.
 
 ## Usage
 
-Configure your wallet:
+The quickest way to a first message. It sets up and funds the wallet if
+needed, starts the local API, then chats in the same terminal (`/help` lists
+commands; Ctrl+C or `/quit` stops chat and the API):
+
+```sh
+zkapi-clientd chat --network sepolia   # first time; later just: zkapi-clientd chat
+```
+
+To serve other apps without chatting, configure your wallet:
 
 ```sh
 zkapi-clientd config --setup

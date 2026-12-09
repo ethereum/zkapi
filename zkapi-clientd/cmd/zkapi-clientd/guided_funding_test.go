@@ -254,7 +254,7 @@ func TestGuidedFundingAmountPromptAndExplicitAmount(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "declined") || f.quoteCalls != 2 || f.approveCalls+f.resumeCalls != 0 {
 				t.Fatal("amount selection did not stop at declined consent", err)
 			}
-			if strings.Count(output.String(), "Deposit amount in USD (network fees are extra) [20]: ") != test.prompts {
+			if strings.Count(output.String(), "Deposit size in USD, converted once to ETH (network fees are extra) [20]: ") != test.prompts {
 				t.Fatal("incorrect amount prompt or default")
 			}
 		})

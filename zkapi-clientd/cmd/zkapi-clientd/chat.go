@@ -1,0 +1,481 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/ethereum/zkapi/zkapi-clientd/internal/config"
+)
+
+// chatStarterModel answers when no default model is saved and none is given.
+const chatStarterModel = "openai/gpt-4.1-mini"
+
+// chatTerminal is the terminal chat needs: setup questions plus a raw prompt.
+type chatTerminal interface {
+	setupPrompter
+	Line(context.Context, string) (string, error)
+}
+
+type chatOptions struct {
+	start startOptions
+	model string
+}
+
+func parseChatOptions(args []string) (chatOptions, error) {
+	var o chatOptions
+	f := flag.NewFlagSet("chat", flag.ContinueOnError)
+	f.StringVar(&o.start.network, "network", "", "mainnet or sepolia; needed only the first time")
+	f.StringVar(&o.start.usd, "usd", "", "deposit size in USD for a new deposit (skips the question)")
+	f.StringVar(&o.model, "model", "", "model for this chat (default: the saved default model)")
+	f.Usage = func() {
+		fmt.Fprintln(f.Output(), "Usage: zkapi-clientd chat [--network mainnet|sepolia] [--usd AMOUNT] [--model MODEL]\nSets up and funds the wallet if needed, starts the local API, then chats in this terminal.\nThe API stays available to other apps while chat is open. Ctrl+C or /quit stops both.")
+		f.PrintDefaults()
+	}
+	if err := f.Parse(args); err != nil {
+		return o, err
+	}
+	if f.NArg() != 0 {
+		return o, errors.New("unexpected chat arguments; type messages after chat starts (see zkapi-clientd chat --help)")
+	}
+	if n := o.start.network; n != "" && n != "mainnet" && n != "sepolia" {
+		return o, errors.New("network must be mainnet or sepolia")
+	}
+	if o.start.usd != "" {
+		if _, err := parseFundingAmountForAsset(o.start.usd, 6, "USD"); err != nil {
+			return o, err
+		}
+	}
+	if o.model != "" && !chatModelID(o.model) {
+		return o, errors.New("invalid model ID; run zkapi-clientd list-models")
+	}
+	return o, nil
+}
+
+// runChat is one command from nothing to a first message: it reuses guided
+// setup and funding, serves the local API in this process, then reads
+// messages from the terminal. Ctrl+C or /quit stops chat and the API.
+func runChat(ctx context.Context, dir string, args []string, ui chatTerminal, out io.Writer) error {
+	options, err := parseChatOptions(args)
+	if errors.Is(err, flag.ErrHelp) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, statErr := os.Lstat(filepath.Join(dir, "config.json"))
+	firstRun := errors.Is(statErr, os.ErrNotExist)
+	if firstRun {
+		ui.Printf("zkAPI chat · first-time setup\n")
+		ui.Printf("Three steps to your first message:\n  1  Choose a network and unlock it\n  2  Fund your private balance\n  3  Chat\n\n")
+		ui.Printf("━━ 1 of 3 · Choose a network and unlock it\n")
+	}
+
+	runtime := startRuntime{
+		testnet: prepareSepoliaAccess,
+		active:  resolveActiveConfig, probe: probeSetupService, serve: serve, companion: checkSetupCompanion,
+		fund:     runGuidedFunding,
+		interval: 500 * time.Millisecond, timeout: 90 * time.Second,
+	}
+	if saved, loadErr := config.Load(dir); loadErr == nil {
+		runtime.serve = configuredRuntime(saved).serve
+	}
+	fund := runtime.fund
+	runtime.fund = func(ctx context.Context, c config.Config, usd, model string, ui setupPrompter) error {
+		if firstRun {
+			ui.Printf("\n━━ 2 of 3 · Fund your private balance\n")
+			if c.ZKAPI.Network == "sepolia" {
+				ui.Printf("Sepolia ETH is free test money. The dollar amount only sets how much test ETH to send.\n")
+			}
+		}
+		return fund(ctx, c, usd, model, ui)
+	}
+
+	session := &chatSession{dir: dir, ui: ui, out: out, firstRun: firstRun, model: options.model, client: &http.Client{}}
+	if styled, ok := ui.(interface{ interactiveOutput() bool }); ok {
+		session.styled = styled.interactiveOutput()
+	}
+	ended := false
+	options.start.chatLog = &chatLogFile{path: filepath.Join(dir, "chat.log")}
+	options.start.chat = func(ctx context.Context, c config.Config) error {
+		session.c = c
+		err := session.run(ctx)
+		ended = err == nil
+		return err
+	}
+	err = guidedStart(ctx, dir, options.start, ui, out, runtime)
+	if ctx.Err() != nil {
+		ui.Printf("\nStopped. Your wallet and balance are saved; run zkapi-clientd chat to continue.\n")
+		session.saveDefault()
+		return nil
+	}
+	if err != nil && !ended {
+		return err
+	}
+	session.saveDefault()
+	return nil
+}
+
+type chatMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+type chatSession struct {
+	dir            string
+	c              config.Config
+	ui             chatTerminal
+	out            io.Writer
+	client         *http.Client
+	model          string
+	pendingDefault string
+	history        []chatMessage
+	firstRun       bool
+	styled         bool
+}
+
+func (s *chatSession) dim(text string) string {
+	if !s.styled {
+		return text
+	}
+	return "\x1b[2m" + text + "\x1b[0m"
+}
+
+func (s *chatSession) prompt() string {
+	name := s.model
+	if i := strings.LastIndex(name, "/"); i >= 0 {
+		name = name[i+1:]
+	}
+	return name + " › "
+}
+
+func (s *chatSession) run(ctx context.Context) error {
+	if s.model == "" {
+		s.model = s.c.DefaultModel
+	}
+	if s.model == "" {
+		s.model = chatStarterModel
+	}
+	if s.firstRun {
+		s.ui.Printf("\n━━ 3 of 3 · Chat\n")
+	} else {
+		s.ui.Printf("\n")
+	}
+	s.ui.Printf("Ready. Type a message and press Enter.\n")
+	s.ui.Printf("%s\n", s.dim("Model "+s.model+" · /model to switch · /help for commands · Ctrl+C to quit"))
+	s.ui.Printf("%s\n\n", s.dim("Other apps can use http://"+s.c.Listen+"/v1 while chat is open (/api for details)."))
+	for {
+		line, err := s.ui.Line(ctx, s.prompt())
+		if errors.Is(err, errTerminalInputEnded) {
+			s.ui.Printf("\n")
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "/") {
+			if s.command(ctx, line) {
+				return nil
+			}
+			continue
+		}
+		if err := s.send(ctx, line); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			s.ui.Printf("%s\n\n", err)
+		}
+	}
+}
+
+// command handles a slash command; it returns true when chat should end.
+func (s *chatSession) command(ctx context.Context, line string) bool {
+	fields := strings.Fields(line)
+	name, arg := fields[0], ""
+	if len(fields) > 1 {
+		arg = fields[1]
+	}
+	switch name {
+	case "/quit", "/exit":
+		return true
+	case "/help":
+		s.ui.Printf("%s\n\n", s.dim(strings.Join([]string{
+			"/model           list models and their per-query caps",
+			"/model <id>      use a model for this chat",
+			"/default <id>    use a model and save it as your default when you quit",
+			"/new             start a new conversation",
+			"/balance         show your private balance",
+			"/api             connect another app to this session",
+			"/quit            stop chat and the local API (or Ctrl+C)",
+		}, "\n")))
+	case "/model", "/default":
+		if arg == "" {
+			if name == "/default" {
+				s.ui.Printf("Usage: /default <model id>. Type /model to list models.\n\n")
+				return false
+			}
+			if err := runModels(ctx, s.dir, s.c, "list-models", nil, setupUIWriter{s.ui}); err != nil {
+				s.ui.Printf("Could not list models: %s\n\n", err)
+				return false
+			}
+			s.ui.Printf("%s\n\n", s.dim("Current: "+s.model+". Switch with /model <id>."))
+			return false
+		}
+		if !chatModelID(arg) {
+			s.ui.Printf("%q is not a model ID. Type /model to list models.\n\n", arg)
+			return false
+		}
+		s.model = arg
+		if name == "/default" {
+			s.pendingDefault = arg
+			s.ui.Printf("Using %s. It becomes your saved default when you quit.\n\n", arg)
+		} else {
+			s.ui.Printf("Using %s for this chat. /default %s also saves it.\n\n", arg, arg)
+		}
+	case "/new":
+		s.history = nil
+		s.ui.Printf("Started a new conversation.\n\n")
+	case "/balance":
+		if err := checkConfiguredZKAPI(ctx, s.c, "", "", s.ui); err != nil {
+			s.ui.Printf("Could not read the balance: %s\n", err)
+		}
+		s.ui.Printf("\n")
+	case "/api":
+		showClientConnection(s.c, s.ui)
+		s.ui.Printf("%s\n\n", s.dim("Works with any OpenAI-compatible app while this chat is open."))
+	default:
+		s.ui.Printf("Unknown command %s. Type /help.\n\n", name)
+	}
+	return false
+}
+
+type chatAPIError struct {
+	Error struct {
+		Message string `json:"message"`
+		Code    string `json:"code"`
+	} `json:"error"`
+}
+
+func (s *chatSession) send(ctx context.Context, text string) error {
+	s.history = append(s.history, chatMessage{Role: "user", Content: text})
+	reply, err := s.complete(ctx)
+	if err != nil {
+		s.history = s.history[:len(s.history)-1]
+		return err
+	}
+	s.history = append(s.history, chatMessage{Role: "assistant", Content: reply})
+	return nil
+}
+
+func (s *chatSession) complete(ctx context.Context) (string, error) {
+	body, err := json.Marshal(map[string]any{"model": s.model, "messages": s.history, "stream": true})
+	if err != nil {
+		return "", err
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+s.c.Listen+"/v1/chat/completions", bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "text/event-stream")
+	if s.c.RequireAPIKey {
+		request.Header.Set("Authorization", "Bearer "+s.c.APIKey)
+	}
+	progress, hasProgress := s.ui.(interface {
+		Progress(string)
+		ClearProgress()
+	})
+	if hasProgress {
+		progress.Progress("Paying privately and waiting for the reply...")
+	}
+	started := time.Now()
+	waiting := hasProgress
+	stopWaiting := func() {
+		if waiting {
+			progress.ClearProgress()
+			waiting = false
+		}
+	}
+	defer stopWaiting()
+
+	response, err := s.client.Do(request)
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return "", fmt.Errorf("could not reach the local API: %w", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		stopWaiting()
+		return "", chatResponseError(response)
+	}
+	var reply strings.Builder
+	write := func(text string) {
+		text = chatPrintable(text)
+		if text == "" {
+			return
+		}
+		stopWaiting()
+		s.ui.Printf("%s", text)
+		reply.WriteString(text)
+	}
+	if strings.HasPrefix(response.Header.Get("Content-Type"), "text/event-stream") {
+		if err := readChatStream(response.Body, write); err != nil {
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			if reply.Len() > 0 {
+				s.ui.Printf("\n")
+			}
+			return "", err
+		}
+	} else {
+		var whole struct {
+			Choices []struct {
+				Message chatMessage `json:"message"`
+			} `json:"choices"`
+		}
+		if err := json.NewDecoder(io.LimitReader(response.Body, 16<<20)).Decode(&whole); err != nil {
+			return "", errors.New("the local API returned an unreadable reply")
+		}
+		for _, choice := range whole.Choices {
+			write(choice.Message.Content)
+		}
+	}
+	stopWaiting()
+	if reply.Len() == 0 {
+		s.ui.Printf("(empty reply)")
+	}
+	s.ui.Printf("\n%s\n\n", s.dim(fmt.Sprintf("%s · %.1f s · cost settles in about a minute", s.model, time.Since(started).Seconds())))
+	return reply.String(), nil
+}
+
+// readChatStream passes each streamed content delta to write.
+func readChatStream(body io.Reader, write func(string)) error {
+	scanner := bufio.NewScanner(body)
+	scanner.Buffer(make([]byte, 64*1024), 4<<20)
+	for scanner.Scan() {
+		line := scanner.Text()
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if data == "[DONE]" {
+			return nil
+		}
+		var chunk struct {
+			Choices []struct {
+				Delta struct {
+					Content string `json:"content"`
+				} `json:"delta"`
+			} `json:"choices"`
+			Error *struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if json.Unmarshal([]byte(data), &chunk) != nil {
+			continue
+		}
+		if chunk.Error != nil {
+			return errors.New(chunk.Error.Message)
+		}
+		for _, choice := range chunk.Choices {
+			write(choice.Delta.Content)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return fmt.Errorf("the reply was interrupted: %w", err)
+	}
+	return nil
+}
+
+func chatResponseError(response *http.Response) error {
+	var failure chatAPIError
+	_ = json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&failure)
+	message := strings.TrimSpace(failure.Error.Message)
+	if message == "" {
+		message = fmt.Sprintf("the local API answered %s", response.Status)
+	}
+	switch failure.Error.Code {
+	case "invalid_model", "model_not_found", "model_budget_unavailable":
+		message += " Type /model to list models."
+	}
+	return errors.New(chatPrintable(message))
+}
+
+// chatModelID accepts provider/model IDs such as openai/gpt-4.1-mini.
+func chatModelID(id string) bool {
+	return config.ValidModelID(id) && strings.Contains(strings.Trim(id, "/"), "/")
+}
+
+// chatPrintable drops terminal control sequences from model or server text,
+// keeping newlines and tabs, so a reply cannot restyle or rewrite the terminal.
+func chatPrintable(text string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' {
+			return r
+		}
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
+			return -1
+		}
+		return r
+	}, text)
+}
+
+// saveDefault stores a /default choice once the API has stopped, since a
+// running daemon holds the profile lock that configuration edits need.
+func (s *chatSession) saveDefault() {
+	if s.pendingDefault == "" {
+		return
+	}
+	current, err := config.Load(s.dir)
+	if err == nil && current.DefaultModel == s.pendingDefault {
+		return
+	}
+	if err == nil {
+		next := current
+		next.DefaultModel = s.pendingDefault
+		err = config.Update(s.dir, current, next)
+	}
+	if err != nil {
+		s.ui.Printf("Could not save %s as your default: %s\nRun zkapi-clientd config --model %s once the API is stopped.\n", s.pendingDefault, err, s.pendingDefault)
+		return
+	}
+	s.ui.Printf("Saved %s as your default model.\n", s.pendingDefault)
+}
+
+// chatLogFile keeps daemon logs off the chat screen. It opens on first write,
+// after setup has created the owner-only configuration directory.
+type chatLogFile struct {
+	path string
+	mu   sync.Mutex
+	file *os.File
+	err  error
+}
+
+func (l *chatLogFile) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.file == nil && l.err == nil {
+		l.file, l.err = os.OpenFile(l.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	}
+	if l.err != nil {
+		return len(p), nil // Logs are diagnostic; never fail serving over them.
+	}
+	return l.file.Write(p)
+}
