@@ -665,9 +665,10 @@ var errAddressRPCUnavailable = errors.New("payment RPC unavailable; retry the sa
 // errExitRPCUnavailable is the owner's exit RPC failing after its retries.
 var errExitRPCUnavailable = errors.New("the exit RPC (--exit-rpc-url) did not answer; nothing was read from or sent through another RPC in its place. Retry, or configure another exit RPC")
 
-// exitRPCRetryDelays are the waits before each retry of an exit RPC call
-// that did not answer (exitConfig).
-var exitRPCRetryDelays = []time.Duration{time.Second, 3 * time.Second}
+// pinnedRPCRetryDelays are the waits before each retry of a pinned-RPC call
+// that did not answer: a dropped tunnel or a rate limit is often momentary.
+// The exit RPC reuses the same waits.
+var pinnedRPCRetryDelays = rpcRetryDelays
 
 var errAddressRPCResponse = errors.New("invalid payment RPC response; retry the saved funding attempt")
 
@@ -688,24 +689,26 @@ func (h *FundingHandler) addressRPC(ctx context.Context, config fundingConfig, m
 // addressRPCRaw is addressRPC with the answer unparsed: the result, or the
 // JSON-RPC error the node answered (which is final, never retried).
 func (h *FundingHandler) addressRPCRaw(ctx context.Context, config fundingConfig, method string, params []any) (json.RawMessage, *rpcError, error) {
-	if !config.exitOnly {
-		return h.addressRPCAt(ctx, config.RPC, method, params)
-	}
-	// An escape through the owner's exit RPC: a call it did not answer is
-	// retried there, never asked of the pinned RPC (exitConfig). An answer
-	// it refused (a JSON-RPC error) is final, as for any RPC.
+	// A call that did not answer is retried against the same RPC (the exit
+	// RPC when exitOnly): a dropped tunnel or a rate limit is often
+	// momentary, and an unanswered read or signed send is safe to repeat.
+	// An answer the RPC refused is final, as for any RPC. A signed send is
+	// not retried in this process: its answer may have been lost after the
+	// node accepted the transaction, and recovery replays the journaled
+	// bytes instead (the deposit or approval stays pending).
+	retryable := method != "eth_sendRawTransaction"
 	for attempt := 0; ; attempt++ {
 		raw, refused, err := h.addressRPCAt(ctx, config.RPC, method, params)
-		if !errors.Is(err, errAddressRPCUnavailable) {
+		if !retryable || !errors.Is(err, errAddressRPCUnavailable) || attempt == len(pinnedRPCRetryDelays) {
+			if config.exitOnly && errors.Is(err, errAddressRPCUnavailable) {
+				err = errExitRPCUnavailable
+			}
 			return raw, refused, err
-		}
-		if attempt == len(exitRPCRetryDelays) {
-			return nil, nil, errExitRPCUnavailable
 		}
 		select {
 		case <-ctx.Done():
-			return nil, nil, errExitRPCUnavailable
-		case <-time.After(exitRPCRetryDelays[attempt]):
+			return nil, nil, err
+		case <-time.After(pinnedRPCRetryDelays[attempt]):
 		}
 	}
 }

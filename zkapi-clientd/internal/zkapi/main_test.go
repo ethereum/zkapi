@@ -12,8 +12,10 @@ import (
 // read deploymentFiles directly.
 func TestMain(m *testing.M) {
 	restore := SetPackagedDeploymentsForTesting(os.DirFS("testdata/deployed"))
-	// An exit RPC that does not answer is retried after these waits.
-	exitRPCRetryDelays = []time.Duration{10 * time.Millisecond, 20 * time.Millisecond}
+	// An exit RPC that does not answer is retried after these waits. The
+	// pinned RPC and the deployment checks reuse the same waits.
+	pinnedRPCRetryDelays = []time.Duration{10 * time.Millisecond, 20 * time.Millisecond}
+	rpcRetryDelays = pinnedRPCRetryDelays
 	code := m.Run()
 	restore()
 	os.Exit(code)
