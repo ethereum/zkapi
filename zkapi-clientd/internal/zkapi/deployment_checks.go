@@ -99,8 +99,9 @@ func (e *rpcNoAnswerError) Is(target error) bool { return target == errRPCNoAnsw
 func noAnswerErr(url string) error { return &rpcNoAnswerError{url: url} }
 
 // rpcRetryDelays are the waits before each retry of an RPC call that did
-// not answer: a dropped tunnel or a rate limit is often momentary.
-var rpcRetryDelays = []time.Duration{time.Second, 3 * time.Second}
+// not answer: a dropped tunnel or a rate limit is often momentary, but a
+// congested relay can stay down for a minute, so the budget spans that.
+var rpcRetryDelays = []time.Duration{time.Second, 5 * time.Second, 15 * time.Second, 30 * time.Second}
 
 func (r rpcCaller) call(ctx context.Context, method string, params []any, result any) error {
 	for attempt := 0; ; attempt++ {

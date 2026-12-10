@@ -18,9 +18,10 @@ Folded into 0.2.0's notes at release.
   deployment checks and the wallet's payment reads answered a single lost
   call with a fatal exit — turning one momentary blip into a crash loop.
   Both now retry a call that did not answer (transport failure or non-200)
-  after 1s and 3s against the same RPC, matching the exit-RPC behavior;
-  refused or malformed answers stay final, and a signed send is never
-  retried in-process (its recovery replays the journaled bytes instead).
+  after 1s, 5s, 15s and 30s against the same RPC, matching the exit-RPC
+  behavior; refused or malformed answers stay final, and a signed send is
+  never retried in-process (its recovery replays the journaled bytes
+  instead).
 
 - **`config --shadenet-token` was rejected by the settings-only editor.**
   With saved-settings flags such as `--relay-url` (and no `--setup`), the
