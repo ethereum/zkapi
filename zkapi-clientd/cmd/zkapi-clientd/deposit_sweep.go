@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math/big"
 	"strings"
+	"time"
 
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/zkapi"
 )
@@ -31,6 +32,12 @@ func sweepDepositAmount(q zkapi.AddressPaymentQuote) (uint64, error) {
 // Resize only definitely unsigned drafts. The owner endpoint independently
 // rejects pending/signed transactions and mismatched wallet state. Every new
 // principal is re-simulated because it changes the commitment/calldata and gas.
+//
+// The public RPC answers from rotating nodes whose fee views differ by small
+// amounts, so consecutive sizing quotes legitimately disagree. An unattended
+// boot must not die over that: it pauses between attempts and keeps shrinking
+// monotonically (never chasing fees upward) until two consecutive quotes
+// agree. The saved quote's own ceiling still guards the eventual approval.
 func maximizeUnsignedDeposit(ctx context.Context, service guidedFundingService, q zkapi.AddressPaymentQuote) (zkapi.AddressPaymentQuote, error) {
 	if !sameSetupDeposit(q, q) {
 		return q, errors.New("cannot resize a recovery transaction")
@@ -46,7 +53,7 @@ func maximizeUnsignedDeposit(ctx context.Context, service guidedFundingService, 
 		return q, nil
 	}
 	original := q
-	for attempt := 0; attempt < 4; attempt++ {
+	for attempt := 0; attempt < 12; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return q, err
 		}
@@ -80,6 +87,12 @@ func maximizeUnsignedDeposit(ctx context.Context, service guidedFundingService, 
 		// Only shrink on retries; do not chase falling gas prices indefinitely.
 		q = next
 		target = affordable
+		// Give the rotating RPC nodes a beat to agree before the next quote.
+		select {
+		case <-ctx.Done():
+			return q, ctx.Err()
+		case <-time.After(3 * time.Second):
+		}
 	}
 	return q, errors.New("network fees changed repeatedly while sizing deposit; no approval sent; restart serve to recover the unsigned draft")
 }
