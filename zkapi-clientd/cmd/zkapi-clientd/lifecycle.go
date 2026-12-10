@@ -63,12 +63,12 @@ func ensureServeFunding(ctx context.Context, c config.Config, _, _ string, ui se
 	return serveFunding(ctx, localGuidedFunding{c, wallet}, wallet, ui)
 }
 
-// fundingReadDelays mirror the client's RPC retry budget: the wallet
-// companion reads the chain through the same privacy transport, and a
-// congested relay can stay down for tens of seconds. A funding boot that
-// would otherwise die on its first failed read now waits through the
-// congestion; no saved state changes while retrying.
-var fundingReadDelays = []time.Duration{time.Second, 5 * time.Second, 15 * time.Second, 30 * time.Second}
+// fundingReadDelays mirror the client's RPC retry budget, but deeper: the
+// wallet companion reads the chain and the OA billing API through the same
+// privacy transport, and a congested relay can stay down for minutes. A
+// funding boot that would otherwise die on its first failed read now waits
+// through the congestion; no saved state changes while retrying.
+var fundingReadDelays = []time.Duration{time.Second, 5 * time.Second, 15 * time.Second, 30 * time.Second, 60 * time.Second, 90 * time.Second, 120 * time.Second}
 
 // retryFundingRead repeats a read-only funding step that did not answer.
 // It never retries an approval or a send; those keep their own
