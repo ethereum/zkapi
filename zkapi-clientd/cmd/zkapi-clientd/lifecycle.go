@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math/big"
 	"strconv"
+	"time"
 
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/config"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/zkapi"
@@ -62,6 +63,37 @@ func ensureServeFunding(ctx context.Context, c config.Config, _, _ string, ui se
 	return serveFunding(ctx, localGuidedFunding{c, wallet}, wallet, ui)
 }
 
+// fundingReadDelays mirror the client's RPC retry budget: the wallet
+// companion reads the chain through the same privacy transport, and a
+// congested relay can stay down for tens of seconds. A funding boot that
+// would otherwise die on its first failed read now waits through the
+// congestion; no saved state changes while retrying.
+var fundingReadDelays = []time.Duration{time.Second, 5 * time.Second, 15 * time.Second, 30 * time.Second}
+
+// retryFundingRead repeats a read-only funding step that did not answer.
+// It never retries an approval or a send; those keep their own
+// recovery-safe journal.
+func retryFundingRead[T any](ctx context.Context, ui setupPrompter, what string, read func() (T, error)) (T, error) {
+	var zero T
+	for attempt := 0; ; attempt++ {
+		value, err := read()
+		if err == nil {
+			return value, nil
+		}
+		if ctx.Err() != nil || attempt == len(fundingReadDelays) {
+			return zero, err
+		}
+		if attempt == 0 {
+			ui.Printf("%s did not answer; retrying without changing any saved state.\n", what)
+		}
+		select {
+		case <-ctx.Done():
+			return zero, err
+		case <-time.After(fundingReadDelays[attempt]):
+		}
+	}
+}
+
 type fundingBudgetSource interface {
 	ModelRequestBudget(context.Context, string) (uint64, error)
 	NativeUSDQuote(context.Context) (zkapi.NativeUSDQuote, error)
@@ -106,20 +138,20 @@ func serveFunding(ctx context.Context, service guidedFundingService, wallet fund
 	var quote zkapi.AddressPaymentQuote
 	if state.Amount != 0 {
 		ui.Printf("Resuming unsigned deposit threshold: %s ETH; available funds above it will also be deposited.\n", fundingUnits(strconv.FormatUint(state.Amount, 10), 9))
-		quote, err = service.Quote(ctx, state.Amount, 0)
+		quote, err = retryFundingRead(ctx, ui, "The funding quote", func() (zkapi.AddressPaymentQuote, error) { return service.Quote(ctx, state.Amount, 0) })
 	} else {
 		model, _ := ctx.Value(serveModelKey{}).(string)
 		// No application model exists yet. Use the largest supported reviewed tier.
 		budget := uint64(6_000_000)
 		if model != "" {
-			budget, err = wallet.ModelRequestBudget(ctx, model)
+			budget, err = retryFundingRead(ctx, ui, "The model budget", func() (uint64, error) { return wallet.ModelRequestBudget(ctx, model) })
 			if err != nil {
 				return err
 			}
 		} else {
 			ui.Printf("No --model selected; using conservative $6 per-query cap.\n")
 		}
-		price, e := wallet.NativeUSDQuote(ctx)
+		price, e := retryFundingRead(ctx, ui, "The ETH price quote", func() (zkapi.NativeUSDQuote, error) { return wallet.NativeUSDQuote(ctx) })
 		if e != nil {
 			return e
 		}
@@ -128,12 +160,12 @@ func serveFunding(ctx context.Context, service guidedFundingService, wallet fund
 			return e
 		}
 		// The vault refuses deposits below its minimum (min_deposit_units).
-		minimum, e := wallet.MinimumDeposit()
+		minimum, e := retryFundingRead(ctx, ui, "The vault's minimum deposit", func() (uint64, error) { return wallet.MinimumDeposit() })
 		if e != nil {
 			return e
 		}
 		// The first unsigned quote supplies the live gas estimate. No signing occurs.
-		quote, err = service.Quote(ctx, max(units, minimum), 0)
+		quote, err = retryFundingRead(ctx, ui, "The funding quote", func() (zkapi.AddressPaymentQuote, error) { return service.Quote(ctx, max(units, minimum), 0) })
 		if err != nil {
 			return err
 		}
@@ -141,7 +173,7 @@ func serveFunding(ctx context.Context, service guidedFundingService, wallet fund
 		if e != nil {
 			return e
 		}
-		quote, err = service.Quote(ctx, amount, 0)
+		quote, err = retryFundingRead(ctx, ui, "The funding quote", func() (zkapi.AddressPaymentQuote, error) { return service.Quote(ctx, amount, 0) })
 		if err == nil && quote.Amount != amount {
 			return errors.New("quote changed recommended principal; stopped without approval")
 		}
