@@ -421,7 +421,7 @@ func serveSnapshot(ctx context.Context, dir string, c, expected config.Config, o
 	if err != nil {
 		return err
 	}
-	checkCtx, checkCancel := context.WithTimeout(ctx, 20*time.Second)
+	checkCtx, checkCancel := sepoliaCheckCtx(ctx, c)
 	err = zkapi.CheckTestnetPassword(checkCtx, c.ZKAPI.Network, password, client)
 	checkCancel()
 	if err != nil {
