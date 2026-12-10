@@ -14,6 +14,17 @@ import (
 const paymentQRColors = "\x1b[38;2;0;0;0;48;2;255;255;255m"
 const paymentQRReset = "\x1b[0m"
 
+// paymentEmphasis marks the lines a payer acts on (amount and address) bold.
+// Like the QR colours it is generated locally and is the only styling the
+// payment display keeps; plain output strips it.
+const paymentEmphasis = "\x1b[1m"
+
+func emphasizedPaymentLine(line string) string { return paymentEmphasis + line + paymentQRReset }
+
+// paymentAddressStyle draws the address to copy in the accent violet, bold.
+// 256-colour 98 (#875fd7) reads on light and dark terminals alike.
+const paymentAddressStyle = "\x1b[1;38;5;98m"
+
 // paymentRequestURI uses only the public top-up from an authenticated payment
 // quote. ERC-681 value is integer wei, including the quoted fee buffer after
 // subtracting ETH already at the funding address, never the vault principal.
@@ -128,6 +139,7 @@ func printSetupPaymentQR(out io.Writer, q zkapi.AddressPaymentQuote) error {
 	if err != nil || uri == "" {
 		return err
 	}
+	uri = fmt.Sprintf("ethereum:%s@%d?value=%s", q.Address, q.ChainID, displayedTopUpWei(q.RecommendedTopUpWei))
 	code, err := qrcode.New(uri, qrcode.Medium)
 	if err != nil {
 		return errors.New("could not encode the ETH payment request")
@@ -135,8 +147,37 @@ func printSetupPaymentQR(out io.Writer, q zkapi.AddressPaymentQuote) error {
 	// Bitmap includes the standard four-module quiet zone. Half blocks preserve
 	// square modules in a normal terminal while keeping the symbol under 80 columns.
 	qr := terminalPaymentQR(code.Bitmap())
-	_, err = fmt.Fprintf(out, "\nScan with an Ethereum wallet:\n%sNetwork: %s\n%s\nTo: %s\nPayment URI: %s\n", qr, fundingNetwork(q.ChainID), paymentSendLine(q), q.Address, uri)
+	// Lead with what to send and where; then each way to send it, with what
+	// that way needs directly under it; then a status line. Everything is
+	// flush left so triple-clicking the address copies it with no spaces.
+	target := "your deposit address"
+	if q.Kind != "deposit" {
+		target = "this wallet's signing address for the network fee"
+	}
+	ways, exchange := "from your phone or a computer:", ""
+	if q.ChainID == 1 {
+		ways, exchange = "from your phone, a computer or an exchange:", "From an exchange, withdraw to the address below.\n\n"
+	}
+	amount := "at least " + strings.TrimPrefix(paymentSendLine(q), "Send at least: ")
+	_, err = fmt.Fprintf(out, "\nSend at least %s ETH to %s, %s\n\nOn your phone, scan this code with your wallet app:\n%s\n%sOn a computer, open your wallet, choose Send, and enter:\n%s\nNetwork   %s\nSend to\n%s\n",
+		minimumETH(q.RecommendedTopUpWei), target, ways, qr, exchange, emphasizedPaymentLine("Amount    "+amount), fundingNetwork(q.ChainID), paymentAddressStyle+q.Address+paymentQRReset)
 	return err
+}
+
+// displayedTopUpWei rounds the top-up up to the two significant digits that
+// "Send at least" shows, so the text, the code and the link ask for the same
+// amount. Any excess stays at the receiving address, as with any overpayment.
+func displayedTopUpWei(wei string) string {
+	amount, ok := new(big.Int).SetString(wei, 10)
+	if !ok || amount.Sign() <= 0 {
+		return wei
+	}
+	if digits := len(amount.String()); digits > 2 {
+		step := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(digits-2)), nil)
+		amount.Add(amount, new(big.Int).Sub(step, big.NewInt(1)))
+		amount.Quo(amount, step).Mul(amount, step)
+	}
+	return amount.String()
 }
 
 func terminalPaymentQR(bitmap [][]bool) string {

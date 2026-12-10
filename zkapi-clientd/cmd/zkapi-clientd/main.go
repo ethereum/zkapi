@@ -28,15 +28,39 @@ import (
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/config"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/zkapi"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/sys/unix"
 )
 
 var version = "dev"
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
+	// A blank line after the command and before the prompt returns makes the
+	// output easy to tell apart in a terminal. Never for pipes or MCP stdio.
+	spaced := spacedTerminalOutput(os.Args[1:])
+	if spaced {
+		fmt.Println()
+	}
+	err := run(os.Args[1:])
+	if spaced {
+		fmt.Println()
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "zkapi-clientd:", err)
+		if spaced {
+			fmt.Fprintln(os.Stderr)
+		}
 		os.Exit(1)
 	}
+}
+
+func spacedTerminalOutput(args []string) bool {
+	for _, arg := range args {
+		if arg == "mcp" {
+			return false
+		}
+	}
+	_, err := unix.IoctlGetWinsize(int(os.Stdout.Fd()), unix.TIOCGWINSZ)
+	return err == nil
 }
 
 func run(args []string) error {
@@ -80,8 +104,8 @@ func run(args []string) error {
 		help()
 		return nil
 	}
-	if args[0] != "config" && args[0] != "serve" && args[0] != "withdraw" && args[0] != "list-models" && args[0] != "mcp" {
-		return errors.New("unknown command; use config, serve, withdraw, list-models or mcp (--help for usage); saved settings belong under config")
+	if args[0] != "config" && args[0] != "chat" && args[0] != "serve" && args[0] != "withdraw" && args[0] != "list-models" && args[0] != "mcp" {
+		return errors.New("unknown command; use chat, config, serve, withdraw, list-models or mcp (--help for usage); saved settings belong under config")
 	}
 	if dir == "" {
 		dir, err = config.DefaultDir()
@@ -115,6 +139,9 @@ func run(args []string) error {
 			return err
 		}
 	}
+	if protocol == "legacy" && args[0] == "chat" {
+		return errors.New("chat is not available for legacy-protocol profiles; use zkapi-clientd serve with an OpenAI-compatible app")
+	}
 	if protocol == "legacy" {
 		// A saved legacy choice explicitly binds the resolved profile; no need
 		// to repeat --config-dir on every command for the default profile.
@@ -126,6 +153,13 @@ func run(args []string) error {
 		ui := &terminalSetupPrompter{out: os.Stdout}
 		defer ui.Close()
 		return runConfigure(ctx, dir, args[1:], ui, os.Stdout)
+	}
+	if args[0] == "chat" {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		ui := &terminalSetupPrompter{out: os.Stdout}
+		defer ui.Close()
+		return runChat(ctx, dir, args[1:], ui, os.Stdout)
 	}
 	if args[0] == "serve" && len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
 		fmt.Println("Usage: zkapi-clientd serve [--model MODEL] [--semi-verbose | --verbose]\nOpens a missing private note automatically when the funding address has enough ETH. Verbose modes log private prompt/response content. Run the saved configuration. Run zkapi-clientd config --setup to configure missing prerequisites.")
@@ -201,6 +235,8 @@ func run(args []string) error {
 func help() {
 	fmt.Fprintln(os.Stderr, `Usage: zkapi-clientd [--config-dir DIR] [--vault-protocol concession|legacy] COMMAND
 
+  chat [--network N]     Set up if needed, fund, then chat in this terminal
+                         (first time on the test network: chat --network sepolia)
   config                 Print saved config as JSON; --help for settings
                          --setup: prepare wallet; --menu: wallet actions
   serve [--model MODEL]  Open a missing note when funded, then serve inference

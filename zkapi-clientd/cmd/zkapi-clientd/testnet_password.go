@@ -81,7 +81,7 @@ func configureSepoliaPassword(ctx context.Context, dir string, ui setupPrompter,
 			if !ok {
 				return errors.New("Sepolia requires a shared password; run zkapi-clientd config --setup in a terminal")
 			}
-			ui.Printf("Sepolia access requires the shared testnet password. It is saved only in this private configuration directory.\n")
+			ui.Printf("Sepolia is shared with testers, so it needs an access password (ask the OA team if you don't have it).\nYou enter it once; it is saved only in this private configuration directory.\n")
 			password, err = secret.Secret(ctx, "Sepolia password (hidden)")
 			if err != nil {
 				return err

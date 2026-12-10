@@ -70,7 +70,7 @@ func assertNoWalletFallback(t *testing.T, output string, err error) {
 	if err != nil {
 		text += err.Error()
 	}
-	for _, forbidden := range []string{"--fees wallet", "Scan with an Ethereum wallet", "Payment URI", "Fees funded", "Add ETH for network fees", "wallet's public ETH", "wallet-paid"} {
+	for _, forbidden := range []string{"--fees wallet", "scan this code", "Wallet link", "Fees funded", "Add ETH for network fees", "wallet's public ETH", "wallet-paid"} {
 		if strings.Contains(text, forbidden) {
 			t.Fatalf("the payout withdrawal offered or showed %q: %s", forbidden, text)
 		}
@@ -120,11 +120,11 @@ func TestGuidedPayoutWithdrawalApprovesOnceAcrossFeeDrift(t *testing.T) {
 	if len(approved) != 1 || approved[0] != payoutWizardQuote(1).ID || !f.options[0].payout || f.options[0].allowExpensiveGas {
 		t.Fatalf("approved %v with options %+v", approved, f.options)
 	}
-	if len(u.questions) != 1 || !strings.Contains(u.questions[0], "Ethereum address") {
+	if len(u.questions) != 1 || !strings.Contains(u.questions[0], "wallet address") {
 		t.Fatalf("asked more than the destination: %v", u.questions)
 	}
 	output := u.String()
-	for _, want := range []string{"no ETH is needed from this wallet", "Transit account: " + gaslessTestTransit, "Estimated network fee: about 0.000002000000000000 ETH (an estimate; the actual fee may change)", "At most 0.000004000000000000 ETH may be taken from the payout", withdrawalTestDestination + " receives at least 0.000095971000000000 ETH", "This one approval covers this destination, note and transit account; fee changes within this maximum are handled without asking again", "Withdrawal complete: 0.000096671000000000 ETH reached " + withdrawalTestDestination + " after a sponsored network fee of 0.000003300000000000 ETH"} {
+	for _, want := range []string{"  To           " + withdrawalTestDestination, "  You receive  at least 0.000095971 ETH", "  Network fee  about 0.000002 ETH, at most 0.000004 ETH, paid out of what you withdraw", "Withdrawal complete: 0.000096671 ETH reached " + withdrawalTestDestination + " (network fee 0.0000033 ETH, paid out of what you withdrew)"} {
 		if !strings.Contains(output, want) {
 			t.Fatalf("missing %q in %s", want, output)
 		}
@@ -468,7 +468,7 @@ func TestGuidedWithdrawalSavedWalletRecordKeepsTheQRFlow(t *testing.T) {
 			if err := guidedWithdrawal(context.Background(), f, u, immediateWizardPoll); err != nil {
 				t.Fatal(err)
 			}
-			if u.asks != 0 || u.continues != 1 || f.availabilityCalls != 0 || f.approveCalls != 1 || f.options[0].payout || !strings.Contains(u.String(), "Scan with an Ethereum wallet") || !strings.Contains(u.String(), "finishes that way") {
+			if u.asks != 0 || u.continues != 1 || f.availabilityCalls != 0 || f.approveCalls != 1 || f.options[0].payout || !strings.Contains(u.String(), "scan this code") || !strings.Contains(u.String(), "finishes that way") {
 				t.Fatalf("wallet record: ui=%+v service=%+v %s", u, f, u.String())
 			}
 		})

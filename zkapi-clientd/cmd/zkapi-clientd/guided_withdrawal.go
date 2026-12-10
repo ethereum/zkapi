@@ -224,8 +224,9 @@ func guidedWithdrawal(ctx context.Context, service guidedWithdrawalService, ui s
 // askGuidedDestination asks for the withdrawal's destination until it is a
 // valid address that can receive the payout on this chain.
 func askGuidedDestination(ctx context.Context, ui setupPrompter, chain uint64) (string, error) {
+	ui.Printf("Where should your ETH go? Paste your wallet address.\n")
 	for {
-		answer, err := ui.Ask(ctx, "Withdraw the full private balance to Ethereum address", "")
+		answer, err := ui.Ask(ctx, "Your wallet address", "")
 		if err != nil {
 			return "", err
 		}
@@ -236,7 +237,7 @@ func askGuidedDestination(ctx context.Context, ui setupPrompter, chain uint64) (
 		if err == nil {
 			return destination, nil
 		}
-		ui.Printf("%s. Please enter the destination address.\n", err)
+		ui.Printf("%s. Paste a wallet address that starts with 0x.\n", err)
 	}
 }
 
@@ -410,9 +411,11 @@ func waitAndWithdraw(ctx context.Context, service guidedWithdrawalService, initi
 		if frozen == nil {
 			copy := quote
 			frozen = &copy
-			ui.Printf("\nWithdraw %s ETH on %s\nDestination: %s\n", fundingUnits(strconv.FormatUint(quote.Amount, 10), 9), fundingNetwork(quote.ChainID), quote.Destination)
-			if payout {
-				ui.Printf("The network fee is paid from the payout by a sponsored operation; no ETH is needed from this wallet. Transit account: %s\n", quote.TransitAccount)
+			printCardTitle(ui, "Withdraw "+shortETH(gweiToWei(quote.Amount), false)+" ETH")
+			printCardRow(ui, "To", quote.Destination)
+			printCardRow(ui, "Network", fundingNetwork(quote.ChainID))
+			if leftover, ok := ctx.Value(withdrawLeftoverKey{}).(string); ok {
+				printCardRow(ui, "Also", shortETH(leftover, false)+" ETH left at your deposit address, sent right after")
 			}
 		}
 		if payout {
@@ -421,8 +424,8 @@ func waitAndWithdraw(ctx context.Context, service guidedWithdrawalService, initi
 				if accepted != nil {
 					ui.Printf("The refreshed quote raises the maximum fee or lowers what %s receives; review the new terms.\n", quote.Destination)
 				}
-				printPayoutTerms(setupUIWriter{ui}, quote)
-				proceed, err := ui.Continue(ctx, "Press Enter to approve this withdrawal, or type cancel")
+				printGuidedPayoutTerms(ui, quote)
+				proceed, err := ui.Continue(ctx, "Press Enter to withdraw, or type cancel")
 				if err != nil {
 					return err
 				}
@@ -661,25 +664,25 @@ func finishGuidedWithdrawal(ctx context.Context, service guidedWithdrawalService
 				return nil
 			}
 			if state.FeePayer == "payout" && state.ReceivedWei != "" {
-				ui.Printf("Withdrawal complete: %s ETH reached %s after a sponsored network fee of %s ETH taken from the payout.\n", fundingUnits(state.ReceivedWei, 18), state.Destination, fundingUnits(zeroIfEmpty(state.ChargedWei), 18))
+				ui.Printf("Withdrawal complete: %s ETH reached %s (network fee %s ETH, paid out of what you withdrew).\n", shortETH(state.ReceivedWei, false), state.Destination, feeETH(zeroIfEmpty(state.ChargedWei)))
 				return nil
 			}
-			ui.Printf("Withdrawal complete: %s ETH sent to %s.\n", fundingUnits(strconv.FormatUint(state.Amount, 10), 9), state.Destination)
+			ui.Printf("Withdrawal complete: %s ETH sent to %s.\n", shortETH(gweiToWei(state.Amount), false), state.Destination)
 			if state.ActualFeeWei != "" {
 				ui.Printf("Network fee: %s ETH.\n", fundingUnits(state.ActualFeeWei, 18))
 			}
 			return nil
 		case "withdrawal_pending", "confirming":
-			progress = "Withdrawal submitted; waiting for Ethereum finality (usually about 15 minutes). Ctrl+C preserves progress."
+			progress = stageLine(1, "Final confirmation expected in about 15 min")
 		case "op_built", "op_submitted", "forward_op_built", "forward_op_submitted":
-			progress = "Sponsored operation sent to the bundler; waiting for inclusion and Ethereum finality (usually about 15 minutes). Ctrl+C preserves progress."
+			progress = stageLine(1, "Final confirmation expected in about 15 min")
 		case "quoted":
 			// Approved, not yet signed: the next resume builds and sends it
 			// within the authorization.
 			if !usableAuthorization(state) {
 				return errors.New("withdrawal needs attention; run zkapi-clientd config --menu to recover it; a reverted transaction is never retried automatically")
 			}
-			progress = "Sending the approved withdrawal within its maximum fee; this can take a few minutes. Ctrl+C preserves progress."
+			progress = stageLine(0, "sending within the approved maximum fee")
 		case "gasless_refused":
 			if !state.GaslessRetryable {
 				clearSetupProgress(ui)
@@ -706,4 +709,105 @@ func finishGuidedWithdrawal(ctx context.Context, service guidedWithdrawalService
 		}
 		state = next
 	}
+}
+
+// printGuidedPayoutTerms is the guided form of printPayoutTerms: what
+// arrives, what the fee can be, and the one caveat that needs the user's
+// attention. The CLI quote (withdraw --to) keeps the full technical terms.
+func printGuidedPayoutTerms(ui setupPrompter, q zkapi.AddressPaymentQuote) {
+	maxFee, minNet := payoutBound(q)
+	printCardRow(ui, "You receive", "at least "+shortETH(minNet, false)+" ETH")
+	printCardRow(ui, "Network fee", "about "+feeETH(q.ExpectedFeeWei)+" ETH, at most "+feeETH(maxFee)+" ETH, paid out of what you withdraw")
+	if strings.TrimLeft(q.OwedWei, "0") != "" {
+		printCardRow(ui, "Owed", feeETH(q.OwedWei)+" ETH from an earlier sponsored escape, deducted first")
+	}
+	// A smart-account destination needs no warning here: the floor above
+	// already allows for a held payout, and completion explains how to
+	// collect one if delivery fails.
+}
+
+// Cards: a bold title, then aligned rows with dim labels. Styling only
+// appears in an interactive terminal; tests and pipes get plain text.
+func printCardTitle(ui setupPrompter, title string) {
+	ui.Printf("\n%s\n", promptStyle(ui).bold(title))
+}
+
+func printCardRow(ui setupPrompter, label, value string) {
+	ui.Printf("  %s  %s\n", promptStyle(ui).dim(fmt.Sprintf("%-11s", label)), value)
+}
+
+func promptStyle(ui any) chatStyle {
+	if terminal, ok := ui.(interface{ interactiveOutput() bool }); ok {
+		return chatStyle(terminal.interactiveOutput())
+	}
+	return false
+}
+
+// feeETH shows a fee with two significant digits, rounded up so it never
+// understates what may be charged: 0.000000079276 ETH becomes 0.00000008.
+func feeETH(wei string) string {
+	text := significantETH(wei, true)
+	if strings.Contains(text, ".") {
+		text = strings.TrimSuffix(strings.TrimRight(text, "0"), ".")
+	}
+	return text
+}
+
+func gweiToWei(gwei uint64) string {
+	return new(big.Int).Mul(new(big.Int).SetUint64(gwei), big.NewInt(1_000_000_000)).String()
+}
+
+// shortETH shows wei as ETH with at most five significant digits, rounded
+// down for amounts received and up for fees, so a short figure never
+// overstates what arrives or understates what may be charged.
+func shortETH(wei string, roundUp bool) string {
+	amount, ok := new(big.Int).SetString(wei, 10)
+	if !ok || amount.Sign() < 0 {
+		return fundingUnits(wei, 18)
+	}
+	if amount.Sign() == 0 {
+		return "0"
+	}
+	if digits := len(amount.String()); digits > 5 {
+		step := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(digits-5)), nil)
+		if roundUp {
+			amount.Add(amount, new(big.Int).Sub(step, big.NewInt(1)))
+		}
+		amount.Quo(amount, step).Mul(amount, step)
+	}
+	text := fundingUnits(amount.String(), 18)
+	if strings.Contains(text, ".") {
+		text = strings.TrimSuffix(strings.TrimRight(text, "0"), ".")
+	}
+	return text
+}
+
+// stageLine is the live progress for sending ETH: a short checklist with the
+// spinner on the current step. The live display adds the elapsed time below.
+//
+//	✓  Approved
+//	/  Sent · Final confirmation expected in about 15 min
+//	○  Done
+func stageLine(current int, detail string) string {
+	steps := []string{"Approved", "Sent · " + detail, "Done"}
+	if current == 0 {
+		steps[1] = "Sending · " + detail
+	}
+	lines := make([]string, len(steps))
+	for i, step := range steps {
+		marker := "○"
+		switch {
+		case i == 0:
+			marker = "✓"
+		case i == 1:
+			marker = progressSpinToken
+		}
+		lines[i] = "  " + marker + "  " + step
+	}
+	text := strings.Join(lines, "\n")
+	if current >= 1 {
+		// Sent: Ctrl+C only stops watching; the withdrawal still completes.
+		text += progressContinuesToken
+	}
+	return text
 }

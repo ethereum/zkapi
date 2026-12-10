@@ -42,6 +42,7 @@ type setupDisplay struct {
 	plainMessage, plainPayment string
 	started                    time.Time
 	frame, rows                int
+	paymentRows                int
 	width, height              int
 }
 
@@ -71,6 +72,8 @@ func (p *terminalSetupPrompter) Progress(message string) {
 	defer p.displayMu.Unlock()
 	message = setupPlainText(message)
 	if !p.interactiveOutput() {
+		message = strings.Replace(message, progressSpinToken, "●", 1)
+		message = strings.Replace(message, progressContinuesToken, "", 1)
 		if message != p.display.plainMessage {
 			_, _ = fmt.Fprintln(p.out, message)
 			p.display.plainMessage = message
@@ -119,7 +122,7 @@ func (p *terminalSetupPrompter) animateSetup(stop chan struct{}) {
 				return
 			}
 			p.display.frame++
-			p.renderDisplayLocked()
+			p.renderLocked(true)
 			p.displayMu.Unlock()
 		}
 	}
@@ -156,22 +159,39 @@ func (p *terminalSetupPrompter) finishDisplayLocked() {
 	p.display.plainMessage, p.display.plainPayment = "", ""
 }
 
-func (p *terminalSetupPrompter) renderDisplayLocked() {
+func (p *terminalSetupPrompter) renderDisplayLocked() { p.renderLocked(false) }
+
+// renderLocked draws the live region. On animation ticks (statusOnly) it
+// rewrites only the status rows under the payment card when the card is
+// unchanged, so the card's text is never redrawn and a selection in it (the
+// address being copied) survives the spinner.
+func (p *terminalSetupPrompter) renderLocked(statusOnly bool) {
 	width, height := p.outputTerminalSize()
 	// Leave a spare column and row so neither autowrap nor a bottom-row newline
 	// can move the live region beyond the visible terminal.
 	columns, rows := max(1, width-1), max(1, height-1)
-	lines := setupPaymentLines(p.display.payment, columns, max(0, rows-3))
+	payment := setupPaymentLines(p.display.payment, columns, max(0, rows-3))
+	lines := append([]string(nil), payment...)
 	if p.display.message != "" {
 		elapsed := int(time.Since(p.display.started).Seconds())
-		status := fmt.Sprintf("%c %s", "|/-\\"[p.display.frame%4], p.display.message)
+		spinner := string("|/-\\"[p.display.frame%4])
+		message := p.display.message
+		hint := "Ctrl+C to stop"
+		if strings.Contains(message, progressContinuesToken) {
+			message = strings.Replace(message, progressContinuesToken, "", 1)
+			hint = "Ctrl+C closes this, but the withdrawal continues"
+		}
+		status := spinner + " " + message
+		if strings.Contains(message, progressSpinToken) {
+			status = strings.Replace(message, progressSpinToken, spinner, 1)
+		}
 		statusLines := setupWrapText(status, columns)
 		// The complete message remains available in normal-width terminals.
 		// At very small sizes use the remaining rows without wrapping history.
 		statusLines = statusLines[:min(len(statusLines), max(1, rows-len(lines)-1))]
 		lines = append(lines, statusLines...)
 		if len(lines) < rows {
-			lines = append(lines, setupClipText(fmt.Sprintf("  %d:%02d elapsed · Ctrl+C to stop", elapsed/60, elapsed%60), columns))
+			lines = append(lines, setupClipText(fmt.Sprintf("  %d:%02d elapsed · %s", elapsed/60, elapsed%60, hint), columns))
 		}
 	}
 	if len(lines) > rows {
@@ -181,18 +201,24 @@ func (p *terminalSetupPrompter) renderDisplayLocked() {
 	// region instead of guessing which earlier rows belong to us and risking
 	// erasing a quote, question, or the user's shell history.
 	previousRows := min(p.display.rows, rows)
-	if p.display.width != width || p.display.height != height {
+	resized := p.display.width != width || p.display.height != height
+	if resized {
 		previousRows = 0
 	}
-	var frame strings.Builder
-	if previousRows > 0 {
-		_, _ = fmt.Fprintf(&frame, "\r\x1b[%dA\x1b[J", previousRows)
+	paymentRows := min(len(payment), len(lines))
+	keep := 0
+	if statusOnly && !resized && paymentRows > 0 && paymentRows == p.display.paymentRows && paymentRows < len(lines) && paymentRows < previousRows {
+		keep = paymentRows
 	}
-	if len(lines) > 0 {
-		frame.WriteString(strings.Join(lines, "\n") + "\n")
+	var frame strings.Builder
+	if erase := previousRows - keep; erase > 0 {
+		_, _ = fmt.Fprintf(&frame, "\r\x1b[%dA\x1b[J", erase)
+	}
+	if len(lines) > keep {
+		frame.WriteString(strings.Join(lines[keep:], "\n") + "\n")
 	}
 	_, _ = fmt.Fprint(p.out, frame.String())
-	p.display.rows, p.display.width, p.display.height = len(lines), width, height
+	p.display.rows, p.display.paymentRows, p.display.width, p.display.height = len(lines), paymentRows, width, height
 }
 
 // A QR must be displayed whole. On shorter/narrower terminals retain the text
@@ -214,8 +240,15 @@ func setupPaymentLines(payment string, width, height int) []string {
 			continue
 		}
 		plain := setupPlainText(line)
+		if (strings.HasPrefix(line, paymentEmphasis) || strings.HasPrefix(line, paymentAddressStyle)) && utf8.RuneCountInString(plain) <= width {
+			// The amount (bold) and address (accent) keep their styling when
+			// they fit on one line; otherwise they wrap as plain text.
+			full = append(full, line)
+			compact = append(compact, line)
+			continue
+		}
 		full = append(full, setupWrapText(plain, width)...)
-		if strings.HasPrefix(plain, "Payment URI: ") || plain == "Scan with an Ethereum wallet:" {
+		if strings.Contains(plain, "scan this code") {
 			continue
 		}
 		compact = append(compact, setupWrapText(plain, width)...)
@@ -237,14 +270,26 @@ func setupPaymentLines(payment string, width, height int) []string {
 
 func setupWrapText(text string, width int) []string {
 	width = max(1, width)
-	runes := []rune(text)
 	var lines []string
-	for len(runes) > width {
-		lines = append(lines, string(runes[:width]))
-		runes = runes[width:]
+	for _, part := range strings.Split(text, "\n") {
+		runes := []rune(part)
+		for len(runes) > width {
+			lines = append(lines, string(runes[:width]))
+			runes = runes[width:]
+		}
+		lines = append(lines, string(runes))
 	}
-	return append(lines, string(runes))
+	return lines
 }
+
+// progressSpinToken marks where a multi-line progress message wants the
+// spinner (on its current step) instead of in front of the first line.
+const progressSpinToken = "{spin}"
+
+// progressContinuesToken marks progress for a transaction already sent to
+// Ethereum: closing the terminal no longer stops anything, so the footer says
+// so instead of "Ctrl+C to stop".
+const progressContinuesToken = "{continues}"
 
 func setupClipText(text string, width int) string {
 	runes := []rune(text)
@@ -257,7 +302,9 @@ func setupClipText(text string, width int) string {
 // Only locally generated QR colors are retained by the renderer. Plain logs
 // and status messages cannot inject terminal control sequences.
 func setupPlainText(text string) string {
-	text = strings.ReplaceAll(strings.ReplaceAll(text, paymentQRColors, ""), paymentQRReset, "")
+	for _, style := range []string{paymentQRColors, paymentQRReset, paymentEmphasis, paymentAddressStyle} {
+		text = strings.ReplaceAll(text, style, "")
+	}
 	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) && r != '\n' {
 			return -1

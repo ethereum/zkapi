@@ -111,6 +111,43 @@ func (p *terminalSetupPrompter) Ask(ctx context.Context, question, fallback stri
 		p.Printf(" [%s]", fallback)
 	}
 	p.Printf(": ")
+	answer, err := p.readLine(ctx, 4096)
+	if errors.Is(err, errTerminalInputEnded) {
+		return "", errors.New("setup input ended; run zkapi-clientd config --setup again to continue")
+	}
+	if errors.Is(err, errTerminalLineTooLong) {
+		return "", errors.New("setup input is too long")
+	}
+	if err != nil {
+		return "", err
+	}
+	if answer == "" {
+		answer = fallback
+	}
+	return answer, nil
+}
+
+var (
+	errTerminalInputEnded  = errors.New("terminal input ended")
+	errTerminalLineTooLong = errors.New("terminal input line is too long")
+)
+
+// Line shows prompt as-is (no ": " or default) and reads one line. Chat uses
+// it for its message prompt; setup questions keep using Ask.
+func (p *terminalSetupPrompter) Line(ctx context.Context, prompt string) (string, error) {
+	p.ClearProgress()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if err := p.openTerminal(); err != nil {
+		return "", err
+	}
+	p.Printf("%s", prompt)
+	return p.readLine(ctx, 1<<20)
+}
+
+// readLine reads one line from the controlling terminal, honoring ctx.
+func (p *terminalSetupPrompter) readLine(ctx context.Context, limit int) (string, error) {
 	var line strings.Builder
 	for {
 		if err := ctx.Err(); err != nil {
@@ -146,20 +183,16 @@ func (p *terminalSetupPrompter) Ask(ctx context.Context, question, fallback stri
 			}
 		}
 		if err != nil {
-			return "", errors.New("setup input ended; run zkapi-clientd config --setup again to continue")
+			return "", errTerminalInputEnded
 		}
 		if b == '\n' {
 			if err := ctx.Err(); err != nil {
 				return "", err
 			}
-			answer := strings.TrimSpace(line.String())
-			if answer == "" {
-				answer = fallback
-			}
-			return answer, nil
+			return strings.TrimSpace(line.String()), nil
 		}
-		if line.Len() >= 4096 {
-			return "", errors.New("setup input is too long")
+		if line.Len() >= limit {
+			return "", errTerminalLineTooLong
 		}
 		line.WriteByte(b)
 	}
@@ -218,6 +251,15 @@ type startOptions struct {
 	network, usd, model, listen        string
 	prepared                           *config.Config
 	setupOnly, checkOnly, quietStartup bool
+	// chat, when set, runs in place of "leave this terminal running" once the
+	// wallet is ready. Daemon logs go to chatLog instead of the terminal.
+	chat    func(context.Context, config.Config) error
+	chatLog io.Writer
+	// binary and proofs name the wallet companion and proving assets for a
+	// new profile (development builds); briefNetwork skips the long
+	// deployment line when the caller already names the network.
+	binary, proofs string
+	briefNetwork   bool
 }
 
 func parseStartOptions(args []string) (startOptions, error) {
@@ -267,7 +309,9 @@ func prepareStartConfig(ctx context.Context, dir string, options startOptions, u
 		if options.listen != "" && options.listen != c.Listen {
 			return c, errors.New("--listen differs from the saved configuration; reuse its address or choose a separate --config-dir")
 		}
-		ui.Printf("Using saved configuration.\n")
+		if !options.briefNetwork {
+			ui.Printf("Using saved configuration.\n")
+		}
 		return c, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
@@ -301,6 +345,12 @@ func prepareStartConfig(ctx context.Context, dir string, options startOptions, u
 	if options.listen != "" {
 		c.Listen = options.listen
 	}
+	if options.binary != "" {
+		c.ZKAPI.Binary = options.binary
+	}
+	if options.proofs != "" {
+		c.ZKAPI.ProofSetupDir = options.proofs
+	}
 	if err := ctx.Err(); err != nil {
 		return c, err
 	}
@@ -329,6 +379,13 @@ func (w *setupLogWriter) Write(p []byte) (int, error) {
 		return len(p), nil
 	}
 	return w.out.Write(p)
+}
+
+// redirect sends later daemon logs elsewhere (chat keeps them off screen).
+func (w *setupLogWriter) redirect(out io.Writer) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.out, w.enabled = out, true
 }
 
 func (w *setupLogWriter) enable() {
@@ -410,7 +467,7 @@ func guidedStart(ctx context.Context, dir string, options startOptions, ui setup
 	if options.model != "" {
 		ui.Printf("The legacy --model option does not affect funding; select a model on each inference request.\n")
 	}
-	if !options.quietStartup {
+	if !options.quietStartup && !options.briefNetwork {
 		ui.Printf("Network: %s.\n", deploymentSummary(c.ZKAPI.Network))
 	}
 	// Guided funding repeats these before it shows a new funding address.
@@ -498,6 +555,12 @@ func guidedStart(ctx context.Context, dir string, options startOptions, ui setup
 	if options.setupOnly {
 		return nil
 	}
+	if options.chat != nil {
+		if !attached && options.chatLog != nil {
+			logs.redirect(options.chatLog)
+		}
+		return options.chat(life, c)
+	}
 	ui.Printf("\nReady for inference.\n")
 	showClientConnection(c, ui)
 	showCustomProfileHint(dir, ui)
@@ -506,6 +569,7 @@ func guidedStart(ctx context.Context, dir string, options startOptions, ui setup
 		return nil
 	}
 	ui.Printf("Leave this terminal running. Ctrl+C stops the daemon; run zkapi-clientd serve to resume.\n")
+	ui.Printf("Next: to chat, open a second terminal and run zkapi-clientd chat, or point an OpenAI-compatible app at the base URL above.\n")
 	logs.enable()
 	result = <-done
 	done = nil

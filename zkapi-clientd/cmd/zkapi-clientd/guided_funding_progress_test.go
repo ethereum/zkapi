@@ -66,8 +66,8 @@ func TestGuidedDepositRefreshesPaymentInPlaceAndClearsCancelledWait(t *testing.T
 	waits := 0
 	err := waitAndDeposit(ctx, f, initial, u, func(ctx context.Context) error {
 		waits++
-		if u.active != "" || !strings.Contains(u.payments[len(u.payments)-1], "Send at least:") {
-			t.Fatal("polling must show the payment card without redundant status")
+		if u.active != paymentWaitingStatus || !strings.Contains(u.payments[len(u.payments)-1], "Amount    at least") {
+			t.Fatal("polling must show the payment card under the waiting status")
 		}
 		if waits == 1 && len(u.payments) != 1 {
 			t.Fatal("unchanged rounded amount refreshed payment")
@@ -80,10 +80,10 @@ func TestGuidedDepositRefreshesPaymentInPlaceAndClearsCancelledWait(t *testing.T
 	if !errors.Is(err, context.Canceled) || u.active != "" || f.approveCalls != 0 || u.continues != 0 {
 		t.Fatalf("cancelled funding wait did not stop cleanly: %v, %+v", err, u)
 	}
-	if len(u.payments) != 2 || strings.Contains(u.String(), "Scan with") || strings.Contains(u.String(), "Payment information updated") || strings.Contains(u.String(), "Waiting for ETH:") {
+	if len(u.payments) != 2 || strings.Contains(u.String(), "scan this code") || strings.Contains(u.String(), "Payment information updated") || strings.Contains(u.String(), "Waiting for ETH:") {
 		t.Fatal("polling appended payment cards or status to the permanent transcript")
 	}
-	if !strings.Contains(u.payments[1], "Payment information updated") || !strings.Contains(u.payments[1], "Send at least: 0.00078 ETH") || !strings.Contains(u.payments[1], "Payment URI:") {
+	if !strings.Contains(u.payments[1], "Payment information updated") || !strings.Contains(u.payments[1], "Amount    at least 0.00078 ETH") || !strings.Contains(u.payments[1], "Send to") {
 		t.Fatal("refreshed payment lost its usable transfer instructions")
 	}
 }
@@ -110,7 +110,7 @@ func TestGuidedDepositRestoresFundingStatusAfterQuoteRetry(t *testing.T) {
 	err := waitAndDeposit(context.Background(), f, initial, u, func(context.Context) error {
 		waits++
 		if waits == 2 {
-			if u.active != "" {
+			if u.active != paymentWaitingStatus {
 				t.Fatal("the recovered quote left a stale retry message visible")
 			}
 			return context.Canceled
@@ -169,8 +169,8 @@ func TestGuidedDepositRestoresWaitAfterFundingFallsBelowApprovedAmount(t *testin
 		return quote, nil
 	}
 	err := waitAndDeposit(context.Background(), f, initial, u, func(context.Context) error {
-		if u.active != "" || !strings.Contains(u.payments[len(u.payments)-1], "Send at least:") {
-			t.Fatal("balance loss must retain payment instructions without redundant status")
+		if u.active != paymentWaitingStatus || !strings.Contains(u.payments[len(u.payments)-1], "Amount    at least") {
+			t.Fatal("balance loss must retain payment instructions under the waiting status")
 		}
 		return context.Canceled
 	})
@@ -298,7 +298,7 @@ func TestGuidedDepositObservedSuccessMovesDirectlyToActivation(t *testing.T) {
 	if err := finishGuidedDeposit(context.Background(), f, initial, u, immediateWizardPoll); err != nil {
 		t.Fatal(err)
 	}
-	if len(u.progress) != 1 || u.progress[0] != "Deposit confirmed; activating your private balance." || u.active != "" || !strings.Contains(u.String(), "Deposit confirmed. Private inference balance activated.") || f.approveCalls != 0 || f.resumeCalls != 1 {
+	if len(u.progress) != 1 || !strings.Contains(u.progress[0], "Deposit confirmed; activating your private balance.") || u.active != "" || !strings.Contains(u.String(), "Deposit confirmed. Private inference balance activated.") || f.approveCalls != 0 || f.resumeCalls != 1 {
 		t.Fatal("observed success retained a finality wait or changed transaction recovery")
 	}
 }

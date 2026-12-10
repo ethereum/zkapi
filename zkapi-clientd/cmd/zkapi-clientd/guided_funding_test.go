@@ -171,7 +171,7 @@ func TestGuidedFundingWaitsForMoneyThenApprovesFreshFixedQuote(t *testing.T) {
 	if f.approveCalls != 1 || f.resumeCalls != 1 || f.quoteCalls != 5 || polls != 3 || u.confirms != 0 || u.continues != 1 || u.asks != 1 {
 		t.Fatalf("unexpected flow: %+v polls=%d UI=%+v", f, polls, u)
 	}
-	for _, want := range []string{"To:", "Send at least:", "Funds available.", "Deposit confirmed.", "Private balance:"} {
+	for _, want := range []string{"Send to", "Amount    at least", "Funds available.", "Deposit confirmed.", "Private balance:"} {
 		if !strings.Contains(u.String(), want) {
 			t.Fatalf("missing %q", want)
 		}
@@ -204,7 +204,7 @@ func TestGuidedFundingNamesUnclaimedEscapePayoutsBeforeANewDeposit(t *testing.T)
 		output := u.String()
 		for _, message := range []string{current, earlier} {
 			shown := strings.Index(output, "Unclaimed escape payout: "+message)
-			if (shown >= 0) != credited || (credited && shown > strings.Index(output, "Ready to deposit")) {
+			if (shown >= 0) != credited || (credited && shown > strings.Index(output, "Your ETH has arrived.")) {
 				t.Fatalf("credited=%v: the reminder %q is missing or follows the deposit: %s", credited, message, output)
 			}
 		}
@@ -254,7 +254,7 @@ func TestGuidedFundingAmountPromptAndExplicitAmount(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "declined") || f.quoteCalls != 2 || f.approveCalls+f.resumeCalls != 0 {
 				t.Fatal("amount selection did not stop at declined consent", err)
 			}
-			if strings.Count(output.String(), "Deposit amount in USD (network fees are extra) [20]: ") != test.prompts {
+			if strings.Count(output.String(), "Deposit size in USD, converted once to ETH (network fees are extra) [20]: ") != test.prompts {
 				t.Fatal("incorrect amount prompt or default")
 			}
 		})
@@ -345,8 +345,8 @@ func TestGuidedFundingAffordableFeeIncreaseKeepsSingleEnter(t *testing.T) {
 			f := newWizardFixture()
 			u := &fundingWizardUI{confirmations: []bool{true}}
 			u.beforeContinue = func() {
-				if !strings.Contains(u.String(), "Network fees adjust automatically while the receiving balance covers this deposit and its fees.") {
-					t.Fatal("automatic fee adjustment was not explained before Enter")
+				if !strings.Contains(u.String(), "Network fee  at most") {
+					t.Fatal("the maximum network fee was not shown before Enter")
 				}
 			}
 			f.quote = func(n int, amount, usd uint64) (zkapi.AddressPaymentQuote, error) {
@@ -592,9 +592,8 @@ func TestGuidedFundingPartialPaymentsAndFeesUpdateWithoutPrompting(t *testing.T)
 		t.Fatal("waiting did not poll automatically", err)
 	}
 	for _, want := range []string{
-		"Send at least: 0.00076 ETH",
-		"Send at least: 0.00066 ETH (account already has 0.00010 ETH)",
-		"?value=650001000030000",
+		"Amount    at least 0.00076 ETH",
+		"Amount    at least 0.00066 ETH (account already has 0.00010 ETH)",
 	} {
 		if !strings.Contains(u.String(), want) {
 			t.Fatalf("missing updated payment information %q", want)
@@ -676,7 +675,7 @@ func TestGuidedFundingRefreshFailurePreservesVisibleBalanceWithoutApproval(t *te
 	err := guidedFunding(context.Background(), f, "20", u, func(context.Context) error { return context.Canceled })
 	if !errors.Is(err, context.Canceled) || f.approveCalls+u.continues+u.confirms != 0 ||
 		!strings.Contains(u.String(), "account already has 0.00010 ETH") ||
-		!strings.Contains(u.String(), "Could not refresh the funding quote") {
+		!strings.Contains(u.String(), "Couldn't refresh Ethereum fees just now") {
 		t.Fatal("refresh failure hid the last balance or authorized a transaction", err)
 	}
 }

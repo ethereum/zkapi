@@ -152,7 +152,7 @@ func TestPrintSetupPaymentQR(t *testing.T) {
 	if err := printSetupPaymentQR(&out, q); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Network: Ethereum Mainnet", "Send at least: 0.00076 ETH", "To: " + q.Address, "Payment URI: ethereum:" + q.Address + "@1?value=750001000029999", paymentQRColors, paymentQRReset} {
+	for _, want := range []string{"Network   Ethereum Mainnet", "Amount    at least 0.00076 ETH", "Send to\n" + paymentAddressStyle + q.Address, paymentQRColors, paymentQRReset} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("missing %q from payment instructions", want)
 		}
@@ -227,5 +227,12 @@ func TestTerminalPaymentQRPreservesModulesAndQuietZone(t *testing.T) {
 				t.Fatal("missing standard four-module quiet zone")
 			}
 		}
+	}
+}
+
+// The QR code asks for the same rounded-up amount the card shows.
+func TestDisplayedTopUpWeiMatchesShownAmount(t *testing.T) {
+	if got := displayedTopUpWei("750001000029999"); got != "760000000000000" || minimumETH(got) != minimumETH("750001000029999") {
+		t.Fatalf("displayed top-up %s does not match the shown amount", got)
 	}
 }
