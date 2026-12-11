@@ -968,7 +968,14 @@ func (h *FundingHandler) signAddressTransaction(ctx context.Context, config fund
 		}
 		cap := new(big.Int).Quo(ceiling, new(big.Int).SetUint64(gasLimit))
 		if cap.Cmp(fees.Minimum) < 0 {
-			return errAddressQuoteChanged
+			// The approval fixes the principal, not the fee cap: rotating
+			// public RPCs disagree on the fee view, so a saved cap can sit
+			// below the live minimum seconds after quoting. Adopt the live
+			// minimum instead of refusing; the affordability clamp below
+			// keeps the signed total inside the balance, and the
+			// minimum-required check still refuses when even the minimum
+			// fee does not fit.
+			cap.Set(fees.Minimum)
 		}
 		if fees.Max.Cmp(cap) > 0 {
 			fees.Max.Set(cap)

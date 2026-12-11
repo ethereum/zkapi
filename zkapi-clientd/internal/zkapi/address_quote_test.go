@@ -116,6 +116,17 @@ func TestNativeDepositRevalidatesApprovalCeilingAndExpiry(t *testing.T) {
 				if liability.Cmp(quoteNumber(t, q.FeeReserveWei)) > 0 {
 					t.Fatal("fee clamp exceeded approval")
 				}
+			} else if scenario == "fee jump" {
+				// The approval fixes the principal, not the fee cap: backends
+				// disagree on the live view, so a modest jump raises the cap
+				// to the live minimum instead of refusing the deposit.
+				if err != nil {
+					t.Fatal(err)
+				}
+				tx := f.accepted[status.TransactionHash]
+				if tx == nil || tx.GasFeeCap().Cmp(quoteNumber(t, q.MaxFeePerGas)) <= 0 {
+					t.Fatal("stale cap was not raised to the live minimum")
+				}
 			} else if err == nil || len(f.submitted) != 0 {
 				t.Fatalf("unsafe approval accepted: %s %+v %v", scenario, status, err)
 			}
