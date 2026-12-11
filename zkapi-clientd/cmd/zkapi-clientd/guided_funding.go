@@ -480,7 +480,7 @@ func waitAndDeposit(ctx context.Context, service guidedFundingService, initial z
 				// The serialized address read waits for any in-flight signing
 				// operation before exposing its durable journal. Never retry an
 				// approval until that read establishes a safely unsigned intent.
-				ui.Printf("Deposit approval did not complete: %v. Checking saved progress.\n", approveErr)
+				setupProgress(ui, "Deposit approval did not complete: %v", approveErr)
 				setupProgress(ui, "Checking saved deposit progress after an interrupted response.")
 				state, err = readGuidedDeposit(ctx, service, ui, wait)
 				if err != nil {
