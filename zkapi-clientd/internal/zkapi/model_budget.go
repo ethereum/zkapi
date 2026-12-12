@@ -30,30 +30,70 @@ func modelBudget(tier uint64) (uint64, bool) {
 	}
 }
 
+// A model-policy read is a public, idempotent GET through the same
+// tunnel as inference. One dropped tunnel or 5xx must not fail an otherwise
+// healthy request (the rewrite has already run by then), so retry transient
+// failures with short bounded attempts. Non-retryable statuses and malformed
+// payloads still fail closed immediately.
+var modelPolicyRetryDelays = []time.Duration{300 * time.Millisecond, 700 * time.Millisecond}
+
+const modelPolicyAttemptTimeout = 25 * time.Second
+
 func (c *Client) modelPolicyJSON(ctx context.Context, path string, value any) error {
 	deployment, _, err := deployedDeployment(c.config.Network)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	url := strings.TrimRight(deployment.Privacy.IssuerURL, "/") + path
+	for attempt := 0; ; attempt++ {
+		raw, retry := c.fetchModelPolicy(ctx, url)
+		if !retry {
+			if raw == nil || json.Unmarshal(raw, value) != nil {
+				return &Error{http.StatusBadGateway, "model_policy_unavailable"}
+			}
+			return nil
+		}
+		if attempt >= len(modelPolicyRetryDelays) {
+			return &Error{http.StatusBadGateway, "model_policy_unavailable"}
+		}
+		timer := time.NewTimer(modelPolicyRetryDelays[attempt])
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return &Error{http.StatusBadGateway, "model_policy_unavailable"}
+		case <-timer.C:
+		}
+	}
+}
+
+// fetchModelPolicy performs one policy read. retry reports whether a failure
+// is transient (transport error, 429, 5xx); raw is non-nil only on success.
+func (c *Client) fetchModelPolicy(ctx context.Context, url string) (raw []byte, retry bool) {
+	ctx, cancel := context.WithTimeout(ctx, modelPolicyAttemptTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(deployment.Privacy.IssuerURL, "/")+path, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return err
+		return nil, false
 	}
 	// This is public policy, fetched through the same cookie-free transport as
 	// inference. Neither the selected model nor any credential is transmitted.
 	req.Header.Set("Accept", "application/json")
 	res, err := c.inference.Do(req)
 	if err != nil {
-		return &Error{http.StatusBadGateway, "model_policy_unavailable"}
+		return nil, true
 	}
 	defer res.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(res.Body, (2<<20)+1))
-	if err != nil || res.StatusCode != http.StatusOK || len(raw) > 2<<20 || json.Unmarshal(raw, value) != nil {
-		return &Error{http.StatusBadGateway, "model_policy_unavailable"}
+	raw, err = io.ReadAll(io.LimitReader(res.Body, (2<<20)+1))
+	if err != nil {
+		return nil, true
 	}
-	return nil
+	if res.StatusCode != http.StatusOK {
+		return nil, res.StatusCode == http.StatusTooManyRequests || res.StatusCode >= 500
+	}
+	if len(raw) > 2<<20 {
+		return nil, false
+	}
+	return raw, false
 }
 
 func (c *Client) modelBudgets(ctx context.Context) (map[string]uint64, error) {
