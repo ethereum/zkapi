@@ -433,7 +433,7 @@ impl Wallet {
         let state = self.state.as_ref().ok_or(ClientError::NoActiveNote)?;
         let rerandomization = random_scalar();
         let anonymous = rerandomize(&expected_current, &rerandomization)
-            .map_err(|error| ClientError::ProofGeneration(error.to_string()))?;
+            .map_err(|error| ClientError::ProofGeneration(format!("{error:#}")))?;
         let nullifier = state_nullifier(state);
         let client_request_id = uuid::Uuid::new_v4().to_string();
         let request_context = canonical_request_context(&client_request_id, &payload_hash);
@@ -452,7 +452,7 @@ impl Wallet {
             anonymous_commitment_y: anonymous.y,
         };
         let prover = RequestProver::load(self.setup_dir())
-            .map_err(|error| ClientError::ProofGeneration(error.to_string()))?;
+            .map_err(|error| ClientError::ProofGeneration(format!("{error:#}")))?;
         let proof = prover
             .prove(
                 &public_inputs,
