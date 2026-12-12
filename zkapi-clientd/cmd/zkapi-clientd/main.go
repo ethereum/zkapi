@@ -11,6 +11,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -448,6 +449,11 @@ func serveSnapshot(ctx context.Context, dir string, c, expected config.Config, o
 		}
 		defer proxy.Close()
 		walletdPID := filepath.Join(dir, "zkapi", "walletd.pid")
+		// Reap a pre-pidfile walletd from an older version too; it may hold
+		// the companion port and wallet lock.
+		if clientURL, err := url.Parse(c.ZKAPI.ClientURL); err == nil && clientURL.Host != "" {
+			_ = proc.ReapMatching(c.ZKAPI.Binary, "--listen", clientURL.Host)
+		}
 		_ = proc.Reap(walletdPID, c.ZKAPI.Binary)
 		cmd, err := zkapi.CompanionCommand(life, zc, zkapi.CompanionConfig{Binary: c.ZKAPI.Binary, SetupDir: c.ZKAPI.ProofSetupDir, StateDir: filepath.Join(dir, "zkapi"), VerifierURL: c.VerifierURL, ProxyURL: proxy.URL(), TestnetPassword: password, ExitRPCURL: c.ZKAPI.ExitRPCURL})
 		if err != nil {
