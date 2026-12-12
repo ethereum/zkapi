@@ -44,6 +44,16 @@ func accessPreparationError(ctx context.Context, err error) error {
 		message = "The wallet companion could not serialize the access request; nothing was charged. Preserve the wallet state and retry."
 	case "invalid_verified_lease":
 		message = "The returned access key failed local lease validation (verification, expiry, provider endpoint or required fields). It was not used for inference. Preserve wallet state; do not redeposit to fix this error."
+	case "models_unavailable":
+		message = "The model catalog could not be loaded from the inference service. Check the transport/tunnel and retry."
+	case "invalid_wallet_readiness":
+		message = "The wallet companion returned an invalid readiness response. Preserve wallet state and retry."
+	case "companion_policy_mismatch", "companion_deployment_mismatch":
+		message = "The wallet companion does not match this daemon's configuration. Restart the daemon and companion."
+	case "lease_already_used":
+		message = "The wallet companion returned an already-used access key; retry the request."
+	case "inference_transport_failed":
+		message = "The inference provider could not be reached after access was prepared. The request may not have completed; check wallet state before retrying."
 	case "tor_preparation_failed":
 		message = "Authenticated Tor route preparation failed before key acquisition. Check the configured Tor SOCKS listener; no direct fallback was used."
 	default:

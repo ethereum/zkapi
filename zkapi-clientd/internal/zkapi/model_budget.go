@@ -189,35 +189,65 @@ func untieredModelBudget(id string) uint64 {
 }
 
 func (c *Client) publicModelIDs(ctx context.Context) (map[string]bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	for attempt := 0; ; attempt++ {
+		ids, retry, err := c.fetchPublicModelIDs(ctx)
+		if err == nil {
+			return ids, nil
+		}
+		if !retry || attempt >= len(modelPolicyRetryDelays) {
+			return nil, err
+		}
+		timer := time.NewTimer(modelPolicyRetryDelays[attempt])
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, err
+		case <-timer.C:
+		}
+	}
+}
+
+// fetchPublicModelIDs performs one catalog read. retry reports whether a
+// failure is transient (transport error, 429, 5xx).
+func (c *Client) fetchPublicModelIDs(ctx context.Context) (map[string]bool, bool, error) {
+	unavailable := func() (map[string]bool, bool, error) {
+		return nil, false, &Error{http.StatusBadGateway, "models_unavailable"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, modelPolicyAttemptTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.config.InferenceBaseURL+"/models", nil)
 	if err != nil {
-		return nil, &Error{http.StatusBadGateway, "models_unavailable"}
+		return unavailable()
 	}
 	req.Header.Set("Accept", "application/json")
 	res, err := c.inference.Do(req)
 	if err != nil {
-		return nil, &Error{http.StatusBadGateway, "models_unavailable"}
+		return nil, true, &Error{http.StatusBadGateway, "models_unavailable"}
 	}
 	defer res.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, (16<<20)+1))
+	if err != nil {
+		return nil, true, &Error{http.StatusBadGateway, "models_unavailable"}
+	}
+	if res.StatusCode != http.StatusOK {
+		return nil, res.StatusCode == http.StatusTooManyRequests || res.StatusCode >= 500, &Error{http.StatusBadGateway, "models_unavailable"}
+	}
 	var catalog struct {
 		Data []struct {
 			ID string `json:"id"`
 		} `json:"data"`
 	}
-	if err != nil || res.StatusCode != http.StatusOK || len(raw) > 16<<20 || json.Unmarshal(raw, &catalog) != nil || len(catalog.Data) == 0 {
-		return nil, &Error{http.StatusBadGateway, "models_unavailable"}
+	if len(raw) > 16<<20 || json.Unmarshal(raw, &catalog) != nil || len(catalog.Data) == 0 {
+		return unavailable()
 	}
 	ids := make(map[string]bool, len(catalog.Data))
 	for _, model := range catalog.Data {
 		if model.ID == "" || strings.TrimSpace(model.ID) != model.ID {
-			return nil, &Error{http.StatusBadGateway, "models_unavailable"}
+			return unavailable()
 		}
 		ids[model.ID] = true
 	}
-	return ids, nil
+	return ids, false, nil
 }
 
 func (c *Client) Models(ctx context.Context) (json.RawMessage, error) {

@@ -368,6 +368,18 @@ func inferenceError(ctx context.Context, err error) error {
 			}
 			return &server.BackendError{Status: 409, Code: "wallet_conflict", Message: "The wallet could not safely prepare fresh anonymous access. Run zkapi-clientd config to check its state."}
 		}
+		// zkapi.Error carries only a status and a locally-defined/allowlisted
+		// code, never a response body. Keep that code visible instead of
+		// letting the server fall back to its generic anonymous-access error.
+		status := remote.Status
+		if status < 400 || status > 599 {
+			status = http.StatusBadGateway
+		}
+		code := remote.Code
+		if code == "" {
+			code = "anonymous_access_failed"
+		}
+		return &server.BackendError{Status: status, Code: code, Message: "Anonymous access could not be prepared (" + code + "). Check funding, transport, verifier, and wallet state before retrying."}
 	}
 	return err
 }

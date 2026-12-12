@@ -187,6 +187,24 @@ func TestModelPolicyFailsClosedBeforeLease(t *testing.T) {
 	}
 }
 
+func TestPublicModelIDsRetryTransientTransport(t *testing.T) {
+	old := modelPolicyRetryDelays
+	modelPolicyRetryDelays = []time.Duration{time.Millisecond, time.Millisecond}
+	defer func() { modelPolicyRetryDelays = old }()
+
+	var calls atomic.Int32
+	c := &Client{config: Config{InferenceBaseURL: "https://openrouter.ai/api/v1"}, inference: &http.Client{Transport: budgetTransport(func(r *http.Request) (*http.Response, error) {
+		if calls.Add(1) < 3 {
+			return nil, io.ErrUnexpectedEOF
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"data":[{"id":"test/model"}]}`)), Header: make(http.Header)}, nil
+	})}}
+	ids, err := c.publicModelIDs(context.Background())
+	if err != nil || !ids["test/model"] || calls.Load() != 3 {
+		t.Fatalf("ids=%v calls=%d err=%v", ids, calls.Load(), err)
+	}
+}
+
 func TestModelPolicyRetriesTransientTransportAndStatus(t *testing.T) {
 	old := modelPolicyRetryDelays
 	modelPolicyRetryDelays = []time.Duration{time.Millisecond, time.Millisecond}
