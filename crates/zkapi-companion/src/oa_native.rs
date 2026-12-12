@@ -155,8 +155,30 @@ async fn json_response(mut response: reqwest::Response) -> Result<Value, AuthErr
     }
     serde_json::from_slice(&body).map_err(|_| invalid())
 }
-async fn rpc(config: &AuthConfig, method: &str, params: Value) -> Result<Value, AuthError> {
-    let url = config.demo_rpc_url.as_ref().ok_or_else(invalid)?;
+/// RPC endpoints for the read-only quote cross-checks: the deployment's
+/// pinned RPC first, then any operator-configured fallbacks
+/// (ZKAPI_RPC_FALLBACK_URLS, comma-separated). Every call here is an
+/// idempotent read, so a stalled tunnel leg is retried on another
+/// endpoint instead of failing the whole quote.
+fn rpc_candidates(config: &AuthConfig) -> Vec<String> {
+    let mut urls: Vec<String> = Vec::new();
+    if let Ok(list) = std::env::var("ZKAPI_RPC_FALLBACK_URLS") {
+        for entry in list.split(',') {
+            let url = entry.trim();
+            if !url.is_empty() && !urls.iter().any(|seen| seen == url) {
+                urls.push(url.to_string());
+            }
+        }
+    }
+    if let Some(primary) = config.demo_rpc_url.as_deref() {
+        if !urls.iter().any(|seen| seen == primary) {
+            urls.insert(0, primary.to_string());
+        }
+    }
+    urls
+}
+
+async fn rpc_once(url: &str, method: &str, params: &Value) -> Result<Value, AuthError> {
     let body = json_response(
         crate::service::fresh_private_http()?
             .post(url)
@@ -171,6 +193,36 @@ async fn rpc(config: &AuthConfig, method: &str, params: Value) -> Result<Value, 
         return Err(invalid());
     }
     body.get("result").cloned().ok_or_else(invalid)
+}
+
+/// Bounded retry with endpoint rotation. Three attempts, rotating through
+/// the candidate URLs and a short backoff; a stalled leg through a
+/// congested privacy tunnel usually succeeds on a fresh connection.
+async fn rpc(config: &AuthConfig, method: &str, params: Value) -> Result<Value, AuthError> {
+    let candidates = rpc_candidates(config);
+    if candidates.is_empty() {
+        return Err(invalid());
+    }
+    let mut last_error = invalid();
+    for attempt in 0..3usize {
+        for (index, url) in candidates.iter().enumerate() {
+            match rpc_once(url, method, &params).await {
+                Ok(value) => return Ok(value),
+                Err(error) => {
+                    last_error = error;
+                    tracing::warn!(
+                        "billing rpc: {method} failed on endpoint {index} (attempt {})",
+                        attempt + 1
+                    );
+                }
+            }
+        }
+        if attempt < 2 {
+            tokio::time::sleep(std::time::Duration::from_millis(500 * (attempt as u64 + 1)))
+                .await;
+        }
+    }
+    Err(last_error)
 }
 fn hex_u128(value: &Value) -> Result<u128, AuthError> {
     let text = value
@@ -212,27 +264,66 @@ pub(crate) async fn verified_quote(config: &AuthConfig) -> Result<Quote, AuthErr
         tracing::warn!("billing quote: leg {what} failed");
         invalid()
     };
-    leg("oracle-fetch");
-    let response = zkapi_client::testnet_auth::request(
-        config.chain_id,
-        &config.protocol_server_url,
-        reqwest::Method::GET,
-        format!(
-            "{}/v2/billing/quote",
-            config.protocol_server_url.trim_end_matches('/')
-        ),
-    )?
-    .timeout(std::time::Duration::from_secs(20))
-    .send()
-    .await
-    .map_err(|_| failed("oracle-fetch"))?;
-    let status = response.status();
-    if !status.is_success() {
-        tracing::warn!("billing quote: oracle HTTP {status}");
-    }
-    let proposed = json_response(zkapi_client::testnet_auth::check_response(response)?)
+    // The quote GET is idempotent: a stalled tunnel leg is retried, but an
+    // authentication rejection fails immediately (retrying cannot help). A
+    // 409 (native_quote_superseded/expired) means the price-feed round moved
+    // while the server prepared its answer; backing off for a couple of
+    // seconds lets the next round finalize so the retry is served a current
+    // quote instead of racing the feed again.
+    const ORACLE_ATTEMPTS: usize = 6;
+    let mut proposed = None;
+    for attempt in 0..ORACLE_ATTEMPTS {
+        leg("oracle-fetch");
+        let response = match zkapi_client::testnet_auth::request(
+            config.chain_id,
+            &config.protocol_server_url,
+            reqwest::Method::GET,
+            format!(
+                "{}/v2/billing/quote",
+                config.protocol_server_url.trim_end_matches('/')
+            ),
+        )?
+        .timeout(std::time::Duration::from_secs(20))
+        .send()
         .await
-        .map_err(|_| failed("oracle-body"))?;
+        {
+            Ok(response) => response,
+            Err(_) => {
+                tracing::warn!("billing quote: oracle-fetch transport failed (attempt {})", attempt + 1);
+                if attempt + 1 < ORACLE_ATTEMPTS {
+                    tokio::time::sleep(std::time::Duration::from_millis(1000 * (attempt as u64 + 1))).await;
+                    continue;
+                }
+                return Err(failed("oracle-fetch"));
+            }
+        };
+        let status = response.status();
+        if status == reqwest::StatusCode::UNAUTHORIZED {
+            tracing::warn!("billing quote: oracle rejected the testnet credential");
+            return Err(failed("oracle-auth"));
+        }
+        if !status.is_success() {
+            tracing::warn!("billing quote: oracle HTTP {status} (attempt {})", attempt + 1);
+            if attempt + 1 < ORACLE_ATTEMPTS {
+                tokio::time::sleep(std::time::Duration::from_millis(1500 * (attempt as u64 + 1))).await;
+                continue;
+            }
+            return Err(failed("oracle-fetch"));
+        }
+        match json_response(zkapi_client::testnet_auth::check_response(response)?).await {
+            Ok(value) => {
+                proposed = Some(value);
+                break;
+            }
+            Err(_) => {
+                tracing::warn!("billing quote: oracle body failed (attempt {})", attempt + 1);
+                if attempt + 1 < ORACLE_ATTEMPTS {
+                    tokio::time::sleep(std::time::Duration::from_millis(1000 * (attempt as u64 + 1))).await;
+                }
+            }
+        }
+    }
+    let proposed = proposed.ok_or_else(|| failed("oracle-body"))?;
     let quote: Quote = serde_json::from_value(proposed).map_err(|_| failed("oracle-shape"))?;
     quote.validate(config).map_err(|_| failed("oracle-validate"))?;
     tracing::debug!("billing quote: round {} answer {}", quote.round_id, quote.answer);
