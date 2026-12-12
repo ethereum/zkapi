@@ -28,6 +28,20 @@ func accessPreparationError(ctx context.Context, err error) error {
 		message = "The wallet companion rejected an access-preparation request. Its private diagnostic response was withheld. This does not establish insufficient funds; check companion/upstream availability and wallet state before retrying."
 	case "invalid_companion_response":
 		message = "The wallet companion returned an unreadable, oversized or invalid response while preparing access. Key issuance may be uncertain; preserve wallet state and avoid repeated retries."
+	case "upstream_error":
+		message = "The wallet companion's call to its upstream (protocol server, indexer or verifier) failed while preparing access. Nothing was sent to the provider and nothing was charged; check the transport and retry."
+	case "indexer_error":
+		message = "The wallet companion's indexer call failed while preparing access; nothing was charged. Check the transport/tunnel and retry."
+	case "key_verification_failed":
+		message = "The wallet companion could not verify the access key against the OA key source; nothing was charged. Check that the verifier is reachable and retry."
+	case "wallet_error":
+		message = "The wallet companion hit an internal wallet error while preparing access. Preserve the wallet state and retry."
+	case "deposit_pending":
+		message = "A deposit is still pending confirmation; access cannot be prepared until it settles. Wait and retry."
+	case "invalid_input":
+		message = "The wallet companion refused the access request as invalid; nothing was charged. Preserve the wallet state and avoid repeated retries."
+	case "serialization_error":
+		message = "The wallet companion could not serialize the access request; nothing was charged. Preserve the wallet state and retry."
 	case "invalid_verified_lease":
 		message = "The returned access key failed local lease validation (verification, expiry, provider endpoint or required fields). It was not used for inference. Preserve wallet state; do not redeposit to fix this error."
 	case "tor_preparation_failed":

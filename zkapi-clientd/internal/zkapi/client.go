@@ -341,6 +341,14 @@ func (c *Client) request(ctx context.Context, method, path string, body []byte) 
 					// The concession exit (design §6.3, §6.4).
 					"escape_required", "conceded_mismatch", "device_not_newest", "exit_locked", "note_near_expiry", "bound_fixed_at_state", "invalid_successor", "late_successor", "exit_lock_conflict":
 					return nil, &Error{response.StatusCode, code}
+				case "wallet_busy", "lease_session_conflict", "upstream_error", "indexer_error", "key_verification_failed", "no_active_note", "insufficient_balance", "deposit_pending", "invalid_input", "serialization_error", "wallet_error":
+					// Codes the companion defines locally. Only the code and
+					// status cross this boundary, never the response body, so
+					// keeping their identity is safe and turns an opaque
+					// rejection into a diagnosable one. Funding (402) and
+					// conflict (409) codes still reach the established
+					// status-based handling downstream.
+					return nil, &Error{response.StatusCode, code}
 				}
 			}
 		}
