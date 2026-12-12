@@ -24,18 +24,29 @@ func TestInferenceGate(t *testing.T) {
 		t.Fatal("gated response has no Retry-After")
 	}
 
-	// Read-only routes stay available during startup.
+	// Read-only routes stay available during startup, and /healthz reports
+	// the gate state for the supervisor.
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/models", nil))
 	if rec.Code != http.StatusOK || calls != 1 {
 		t.Fatalf("models during startup: code=%d calls=%d", rec.Code, calls)
 	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Header().Get("X-ZKAPI-Ready") != "false" {
+		t.Fatalf("healthz gate header = %q", rec.Header().Get("X-ZKAPI-Ready"))
+	}
 
 	gate.Store(true)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil))
-	if rec.Code != http.StatusOK || calls != 2 {
+	if rec.Code != http.StatusOK || calls != 3 {
 		t.Fatalf("ready inference: code=%d calls=%d", rec.Code, calls)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Header().Get("X-ZKAPI-Ready") != "true" {
+		t.Fatalf("healthz ready header = %q", rec.Header().Get("X-ZKAPI-Ready"))
 	}
 }
 

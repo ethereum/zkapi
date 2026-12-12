@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"sync"
 	"sync/atomic"
 )
@@ -50,6 +51,10 @@ func inferencePath(path string) bool {
 // remain available.
 func gateInference(next http.Handler, gate *atomic.Bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" {
+			ready := gate == nil || gate.Load()
+			w.Header().Set("X-ZKAPI-Ready", strconv.FormatBool(ready))
+		}
 		if gate != nil && !gate.Load() && inferencePath(r.URL.Path) {
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Retry-After", "5")
