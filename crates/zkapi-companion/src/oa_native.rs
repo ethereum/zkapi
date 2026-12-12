@@ -17,7 +17,10 @@ pub(crate) struct Quote {
     pub expires_at: u64,
 }
 fn invalid() -> AuthError {
-    AuthError::Wallet(
+    // Quote/oracle reads are upstream calls: a transport failure or a stale
+    // answer is not an internal wallet fault. The daemon maps this to its
+    // sanitized upstream_error message; no lease journal exists yet.
+    AuthError::Upstream(
         "native ETH billing quote is invalid, stale, or disagrees with the finalized oracle".into(),
     )
 }

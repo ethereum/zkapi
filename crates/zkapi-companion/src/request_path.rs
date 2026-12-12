@@ -84,7 +84,7 @@ impl RequestPaths {
                     VaultCheck::Refused(reason) => Err(AuthError::InvalidInput(format!(
                         "deployment check failed: {reason}"
                     ))),
-                    VaultCheck::Unreachable(error) => Err(AuthError::Wallet(format!(
+                    VaultCheck::Unreachable(error) => Err(AuthError::Upstream(format!(
                         "no request path: the vault could not be checked: {error}"
                     ))),
                 }
@@ -205,6 +205,6 @@ fn tree_error(error: TreeError) -> AuthError {
         TreeError::LeafMismatch(note_id) => AuthError::Wallet(format!(
             "no request path: the vault's tree does not hold note {note_id}'s leaf: the note's secret, amount or expiry is not the one deposited"
         )),
-        other => AuthError::Wallet(format!("no request path: {other}")),
+        other => AuthError::Upstream(format!("no request path: {other}")),
     }
 }
