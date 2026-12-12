@@ -510,6 +510,10 @@ func serveSnapshot(ctx context.Context, dir string, c, expected config.Config, o
 	}
 	api.DefaultModel = c.DefaultModel
 	api.RewriterNotice = c.Rewriter.Notice
+	// Brand the rewrite prelude for the harness that fronts this daemon.
+	// This sets the visible label, the JSON metadata field
+	// ("lunarproxy_rewrite") and the synthetic chunk ID.
+	api.Identity.RewriteName = "lunarproxy"
 	if c.Rewriter.Enabled() {
 		fmt.Fprintln(out, "WARNING: rewriter enabled: uncached user text goes DIRECTLY to the configured rewriter, outside Tor/zkAPI. Target history replays saved rewrites; cache misses rewrite historical user turns. Style rewriting does not guarantee anonymity.")
 	}
