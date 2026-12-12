@@ -491,6 +491,8 @@ func guidedStart(ctx context.Context, dir string, options startOptions, ui setup
 	if err != nil {
 		return err
 	}
+	// Funding/recovery has finished; allow lease-issuing inference routes.
+	markInferenceReady(dir)
 	if err := life.Err(); err != nil {
 		return err
 	}
