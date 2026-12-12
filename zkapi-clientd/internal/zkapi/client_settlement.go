@@ -69,6 +69,15 @@ func (c *Client) RunSettlement(ctx context.Context) {
 // The companion reconciles pending signed state; a successful fresh issuance
 // replaces this metadata. Startup recovery without a known group is bounded
 // separately by waitForLease's one-attempt guard.
+// RecoverPendingLease asks the companion to retire or recover an
+// interrupted lease using its journaled proof. It never issues a new lease,
+// signs a new request, or spends; when the server never accepted the old
+// request, the companion sets the local proof aside. It is safe to call at
+// startup before any new access is issued.
+func (c *Client) RecoverPendingLease(ctx context.Context) error {
+	return c.retireLease(ctx)
+}
+
 func (c *Client) settleGroup(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err

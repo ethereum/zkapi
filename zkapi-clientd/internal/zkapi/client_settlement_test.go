@@ -99,6 +99,21 @@ func startAutomaticSettlement(t *testing.T, client *Client) (context.CancelFunc,
 	return cancel, done
 }
 
+func TestRecoverPendingLeaseUsesJournaledProof(t *testing.T) {
+	f := newAutomaticSettlementFixture(t, time.Minute)
+	f.pending.Store(true)
+	if err := f.client.RecoverPendingLease(context.Background()); err != nil {
+		t.Fatalf("recovery failed: %v", err)
+	}
+	if f.settlements.Load() != 1 || f.pending.Load() {
+		t.Fatalf("settlements=%d pending=%v", f.settlements.Load(), f.pending.Load())
+	}
+	// No lease was issued: recovery is prompt-free and spends nothing.
+	if f.leases.Load() != 0 {
+		t.Fatalf("recovery issued %d leases", f.leases.Load())
+	}
+}
+
 func TestAutomaticSettlementEndsFixedGroupWithoutAnotherRequest(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newAutomaticSettlementFixture(t, time.Minute)

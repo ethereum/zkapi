@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math/big"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/config"
@@ -60,7 +61,87 @@ func ensureServeFunding(ctx context.Context, c config.Config, _, _ string, ui se
 	if err != nil {
 		return err
 	}
-	return serveFunding(ctx, localGuidedFunding{c, wallet}, wallet, ui)
+	return retryFundingUntilReady(ctx, ui, func(ctx context.Context) error {
+		return serveFunding(ctx, localGuidedFunding{c, wallet}, wallet, ui)
+	})
+}
+
+// fundingRetryBase is the first delay between serve-funding attempts; it
+// doubles up to 30s. A variable so tests can shorten it.
+var fundingRetryBase = time.Second
+
+// retryFundingUntilReady keeps the daemon alive through transient wallet,
+// companion and transport failures. Only idempotent reads are retried here;
+// lease issuance and signed sends keep their own recovery-safe journals.
+func retryFundingUntilReady(ctx context.Context, ui setupPrompter, attempt func(context.Context) error) error {
+	delay := fundingRetryBase
+	for {
+		err := attempt(ctx)
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return err
+		}
+		if !transientFundingError(err) {
+			return err
+		}
+		ui.Printf("Wallet/RPC is not ready; retrying in %s (saved state is unchanged).\n", delay)
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return err
+		case <-timer.C:
+		}
+		if delay < 30*time.Second {
+			delay *= 2
+			if delay > 30*time.Second {
+				delay = 30 * time.Second
+			}
+		}
+	}
+}
+
+func transientFundingCode(code string) bool {
+	switch code {
+	case "companion_unavailable", "upstream_error", "indexer_error", "key_verification_failed",
+		"wallet_error", "serialization_error", "deposit_pending", "wallet_busy",
+		"pending_settlement", "lease_session_conflict", "pending_request", "lease_pending":
+		return true
+	}
+	return false
+}
+
+func transientFundingError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if zkapi.IsTransientRPC(err) {
+		return true
+	}
+	var remote *zkapi.Error
+	if errors.As(err, &remote) {
+		return transientFundingCode(remote.Code) || remote.Status >= 500
+	}
+	var managed *managementError
+	if errors.As(err, &managed) {
+		if transientFundingCode(managed.code) {
+			return true
+		}
+		// Management errors may carry no code; their messages are locally
+		// generated and safe to classify.
+		msg := managed.message
+		return strings.Contains(msg, "payment RPC unavailable") ||
+			strings.Contains(msg, "wallet is busy") ||
+			strings.Contains(msg, "pending lease") ||
+			strings.Contains(msg, "pending settlement") ||
+			strings.Contains(msg, "companion_unavailable") ||
+			strings.Contains(msg, "could not be reached or timed out") ||
+			strings.Contains(msg, "wallet companion hit an internal") ||
+			strings.Contains(msg, "wallet companion's")
+	}
+	return false
 }
 
 // fundingReadDelays mirror the client's RPC retry budget, but deeper: the
@@ -101,7 +182,11 @@ type fundingBudgetSource interface {
 }
 
 func serveFunding(ctx context.Context, service guidedFundingService, wallet fundingBudgetSource, ui setupPrompter) error {
-	ready, err := waitSetupWallet(ctx, service, ui, waitFundingPoll)
+	var recover func(context.Context) error
+	if r, ok := wallet.(interface{ RecoverPendingLease(context.Context) error }); ok {
+		recover = r.RecoverPendingLease
+	}
+	ready, err := waitSetupWallet(ctx, service, ui, waitFundingPoll, recover)
 	if err != nil {
 		return err
 	}

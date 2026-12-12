@@ -672,6 +672,12 @@ var pinnedRPCRetryDelays = rpcRetryDelays
 
 var errAddressRPCResponse = errors.New("invalid payment RPC response; retry the saved funding attempt")
 
+// IsTransientRPC reports whether err is a payment/exit RPC that did not
+// answer. These reads are safe to retry; signed sends use their journal.
+func IsTransientRPC(err error) bool {
+	return errors.Is(err, errAddressRPCUnavailable) || errors.Is(err, errExitRPCUnavailable)
+}
+
 func (h *FundingHandler) addressRPC(ctx context.Context, config fundingConfig, method string, params []any, result any) error {
 	raw, refused, err := h.addressRPCRaw(ctx, config, method, params)
 	if err != nil {

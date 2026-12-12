@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/config"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/zkapi"
@@ -148,7 +149,7 @@ type earlierDeploymentsKey struct{}
 func guidedFunding(ctx context.Context, service guidedFundingService, usdText string, ui setupPrompter, wait func(context.Context) error) error {
 	defer clearSetupProgress(ui)
 	setupProgress(ui, "Checking wallet status...")
-	ready, err := waitSetupWallet(ctx, service, ui, wait)
+	ready, err := waitSetupWallet(ctx, service, ui, wait, nil)
 	if err != nil {
 		return err
 	}
@@ -228,7 +229,7 @@ func guidedFunding(ctx context.Context, service guidedFundingService, usdText st
 	default:
 		return errors.New("saved funding needs attention; run zkapi-clientd config with the same configuration before restarting setup")
 	}
-	ready, err = waitSetupWallet(ctx, service, ui, wait)
+	ready, err = waitSetupWallet(ctx, service, ui, wait, nil)
 	if err != nil {
 		return err
 	}
@@ -256,9 +257,34 @@ func showSetupEscapePayoutCredits(ctx context.Context, service guidedFundingServ
 	return nil
 }
 
-func waitSetupWallet(ctx context.Context, service guidedFundingService, ui setupPrompter, wait func(context.Context) error) (zkapi.WalletReadiness, error) {
+// settlementWait reports whether err is a transient settlement/lock state
+// that should be waited out rather than treated as a configuration failure.
+func settlementWait(err error) bool {
+	var remote *zkapi.Error
+	if errors.As(err, &remote) && remote.Status == http.StatusConflict {
+		switch remote.Code {
+		case "pending_settlement", "lease_pending", "pending_request", "wallet_busy", "lease_session_conflict":
+			return true
+		}
+	}
+	var managed *managementError
+	if errors.As(err, &managed) {
+		switch managed.code {
+		case "pending_settlement", "lease_pending", "pending_request", "wallet_busy", "lease_session_conflict":
+			return true
+		}
+	}
+	return false
+}
+
+// waitSetupWallet waits for wallet readiness. When recover is non-nil, a
+// pending lease left by a killed process is recovered through the
+// companion's journaled proof before waiting again. recover never issues a
+// new lease; passing nil preserves the interactive setup behavior.
+func waitSetupWallet(ctx context.Context, service guidedFundingService, ui setupPrompter, wait func(context.Context) error, recover func(context.Context) error) (zkapi.WalletReadiness, error) {
 	defer clearSetupProgress(ui)
 	waiting := false
+	var lastRecovery time.Time
 	for {
 		// A readiness or withdrawal status read that does not answer is a
 		// transient relay or wallet hiccup, not a reason to abort the inference
@@ -286,6 +312,26 @@ func waitSetupWallet(ctx context.Context, service guidedFundingService, ui setup
 		}
 		if !state.PendingRequest && withdrawal.Phase != "waiting_settlement" {
 			return state, nil
+		}
+		if recover != nil {
+			// Recovery is bounded to one attempt per 30s. The companion's
+			// journaled proof makes it safe to resume; a still-pending lease
+			// is waited out rather than re-issued.
+			if time.Since(lastRecovery) >= 30*time.Second {
+				ui.Printf("Recovering interrupted request state; no new access is being issued.\n")
+				err := recover(ctx)
+				lastRecovery = time.Now()
+				if err == nil {
+					continue
+				}
+				if !settlementWait(err) {
+					return state, err
+				}
+			}
+			if err := wait(ctx); err != nil {
+				return state, err
+			}
+			continue
 		}
 		if !waiting {
 			setupProgress(ui, "Waiting for your previous inference to settle; checking automatically.")

@@ -26,6 +26,7 @@ import (
 	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/relay"
 	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/server"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/config"
+	"github.com/ethereum/zkapi/zkapi-clientd/internal/proc"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/shadenet"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/zkapi"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -446,6 +447,8 @@ func serveSnapshot(ctx context.Context, dir string, c, expected config.Config, o
 			return err
 		}
 		defer proxy.Close()
+		walletdPID := filepath.Join(dir, "zkapi", "walletd.pid")
+		_ = proc.Reap(walletdPID, c.ZKAPI.Binary)
 		cmd, err := zkapi.CompanionCommand(life, zc, zkapi.CompanionConfig{Binary: c.ZKAPI.Binary, SetupDir: c.ZKAPI.ProofSetupDir, StateDir: filepath.Join(dir, "zkapi"), VerifierURL: c.VerifierURL, ProxyURL: proxy.URL(), TestnetPassword: password, ExitRPCURL: c.ZKAPI.ExitRPCURL})
 		if err != nil {
 			return err
@@ -459,8 +462,9 @@ func serveSnapshot(ctx context.Context, dir string, c, expected config.Config, o
 		if err := cmd.Start(); err != nil {
 			return errors.New("failed to start zkAPI companion")
 		}
+		_ = proc.Write(walletdPID, cmd.Process.Pid, c.ZKAPI.Binary)
 		childDone = make(chan error, 1)
-		go func() { childDone <- cmd.Wait(); close(childDone) }()
+		go func() { childDone <- cmd.Wait(); proc.Remove(walletdPID); close(childDone) }()
 		defer func() {
 			cancel()
 			select {
