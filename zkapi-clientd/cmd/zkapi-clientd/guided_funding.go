@@ -260,11 +260,19 @@ func waitSetupWallet(ctx context.Context, service guidedFundingService, ui setup
 	defer clearSetupProgress(ui)
 	waiting := false
 	for {
-		state, err := service.Readiness(ctx)
+		// A readiness or withdrawal status read that does not answer is a
+		// transient relay or wallet hiccup, not a reason to abort the inference
+		// that is settling; ride it out with the same bounded retry budget the
+		// other funding reads use.
+		state, err := retryFundingRead(ctx, ui, "The wallet readiness", func() (zkapi.WalletReadiness, error) {
+			return service.Readiness(ctx)
+		})
 		if err != nil {
 			return state, err
 		}
-		withdrawal, err := service.Withdrawal(ctx)
+		withdrawal, err := retryFundingRead(ctx, ui, "The withdrawal status", func() (zkapi.AddressWithdrawalStatus, error) {
+			return service.Withdrawal(ctx)
+		})
 		if err != nil {
 			return state, err
 		}
