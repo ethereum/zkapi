@@ -282,7 +282,12 @@ func requestFunding(ctx context.Context, c config.Config, method, path string, b
 	if body != nil {
 		payload, _ = json.Marshal(body)
 	}
-	client := &http.Client{Transport: &http.Transport{Proxy: nil}, Timeout: 75 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	// The approve handler runs the whole deposit pipeline — companion prepare,
+	// prior-deposit search, fees, simulation, sign, broadcast — as serialized
+	// RPC work through the privacy transport. A congested relay easily stretches
+	// that past a minute, and an interrupted client only queues another waiter
+	// behind the still-running chain. Give a single chain room to finish.
+	client := &http.Client{Transport: &http.Transport{Proxy: nil}, Timeout: 5 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	req, err := http.NewRequestWithContext(ctx, method, "http://"+c.Listen+path, bytes.NewReader(payload))
 	if err != nil {
 		return state, errors.New("invalid local funding request")

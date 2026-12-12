@@ -12,6 +12,7 @@ import (
 	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/cover"
 	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/rewriter"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/config"
+	"github.com/ethereum/zkapi/zkapi-clientd/internal/shadenet"
 )
 
 const settingsHelp = `Saved settings (stop serve before edits; no setup or payment):
@@ -107,7 +108,7 @@ func runConfigSettings(dir string, args []string, out io.Writer) (bool, error) {
 	for _, arg := range args {
 		name := strings.SplitN(strings.TrimLeft(arg, "-"), "=", 2)[0]
 		switch name {
-		case "web-search", "rewriter-instruction-file", "rewriter-default-instruction", "network", "zkapi-binary", "proof-setup-dir", "exit-rpc-url", "bundler-url", "withdrawal-fees", "relay-url", "listen", "require-api-key", "key-reuse-window-seconds", "billing-mode", "status", "vault-protocol", "model", "clear-model", "rewriter-url", "rewriter-model", "rewriter-api-key-env", "rewriter-clear-api-key", "rewriter-notice", "clear-rewriter", "cover-urls", "cover-rate", "cover-concurrency", "clear-cover":
+		case "web-search", "rewriter-instruction-file", "rewriter-default-instruction", "network", "zkapi-binary", "proof-setup-dir", "exit-rpc-url", "bundler-url", "withdrawal-fees", "relay-url", "shadenet-token", "listen", "require-api-key", "key-reuse-window-seconds", "billing-mode", "status", "vault-protocol", "model", "clear-model", "rewriter-url", "rewriter-model", "rewriter-api-key-env", "rewriter-clear-api-key", "rewriter-notice", "clear-rewriter", "cover-urls", "cover-rate", "cover-concurrency", "clear-cover":
 			selected = true
 		}
 	}
@@ -133,6 +134,7 @@ func runConfigSettings(dir string, args []string, out io.Writer) (bool, error) {
 	concurrency := f.Int("cover-concurrency", cover.DefaultConcurrency, "cover worker limit")
 	clearCover := f.Bool("clear-cover", false, "disable cover")
 	relay := f.String("relay-url", "", "saved routing endpoint")
+	shadenetToken := f.String("shadenet-token", "", "token of the local shadenet proxy; required with --relay-url shadenet://IP:PORT ('none' clears it)")
 	reuse := f.Int("key-reuse-window-seconds", config.DefaultKeyReuseWindowSeconds, "key reuse window")
 	billing := f.String("billing-mode", "metered", "metered (settle each key from usage) or ticket (fixed-price tickets, concurrent requests)")
 	listen := f.String("listen", "", "local listener")
@@ -287,6 +289,19 @@ func runConfigSettings(dir string, args []string, out io.Writer) (bool, error) {
 	}
 	if seen["relay-url"] {
 		next.RelayURL = *relay
+	}
+	if seen["shadenet-token"] {
+		if *shadenetToken == "none" {
+			if shadenet.IsShadenet(next.RelayURL) {
+				return true, errors.New("clearing shadenet-token requires --relay-url to leave the shadenet transport")
+			}
+			next.ShadenetToken = ""
+		} else {
+			if err := shadenet.ValidateToken(*shadenetToken); err != nil {
+				return true, err
+			}
+			next.ShadenetToken = *shadenetToken
+		}
 	}
 	if seen["key-reuse-window-seconds"] {
 		next.KeyReuseWindowSeconds = *reuse

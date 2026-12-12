@@ -187,6 +187,65 @@ func TestModelPolicyFailsClosedBeforeLease(t *testing.T) {
 	}
 }
 
+func TestPublicModelIDsRetryTransientTransport(t *testing.T) {
+	old := modelPolicyRetryDelays
+	modelPolicyRetryDelays = []time.Duration{time.Millisecond, time.Millisecond}
+	defer func() { modelPolicyRetryDelays = old }()
+
+	var calls atomic.Int32
+	c := &Client{config: Config{InferenceBaseURL: "https://openrouter.ai/api/v1"}, inference: &http.Client{Transport: budgetTransport(func(r *http.Request) (*http.Response, error) {
+		if calls.Add(1) < 3 {
+			return nil, io.ErrUnexpectedEOF
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"data":[{"id":"test/model"}]}`)), Header: make(http.Header)}, nil
+	})}}
+	ids, err := c.publicModelIDs(context.Background())
+	if err != nil || !ids["test/model"] || calls.Load() != 3 {
+		t.Fatalf("ids=%v calls=%d err=%v", ids, calls.Load(), err)
+	}
+}
+
+func TestModelPolicyRetriesTransientTransportAndStatus(t *testing.T) {
+	old := modelPolicyRetryDelays
+	modelPolicyRetryDelays = []time.Duration{time.Millisecond, time.Millisecond}
+	defer func() { modelPolicyRetryDelays = old }()
+
+	var ticketCalls, badCalls atomic.Int32
+	c := &Client{config: Config{Network: "mainnet"}, inference: &http.Client{Transport: budgetTransport(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/chat/model-tickets":
+			switch ticketCalls.Add(1) {
+			case 1:
+				return nil, io.ErrUnexpectedEOF // dropped tunnel
+			case 2:
+				return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
+			default:
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"test/model":3}`)), Header: make(http.Header)}, nil
+			}
+		case "/chat/pinned-models":
+			badCalls.Add(1)
+			return &http.Response{StatusCode: 400, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
+		}
+		return nil, io.ErrUnexpectedEOF
+	})}}
+
+	var prices map[string]uint64
+	if err := c.modelPolicyJSON(context.Background(), "/chat/model-tickets", &prices); err != nil {
+		t.Fatalf("transient policy failures were not retried: %v", err)
+	}
+	if prices["test/model"] != 3 || ticketCalls.Load() != 3 {
+		t.Fatalf("prices=%v calls=%d", prices, ticketCalls.Load())
+	}
+	// A 4xx is not transient: fail immediately without hammering the service.
+	var availability map[string]any
+	if err := c.modelPolicyJSON(context.Background(), "/chat/pinned-models", &availability); err == nil {
+		t.Fatal("400 policy response accepted")
+	}
+	if badCalls.Load() != 1 {
+		t.Fatalf("non-retryable status was retried %d times", badCalls.Load())
+	}
+}
+
 func TestUntieredCatalogModelsUseWebFallbackWithoutOverridingLiveAssignments(t *testing.T) {
 	c := &Client{config: Config{Network: "mainnet", InferenceBaseURL: "https://openrouter.ai/api/v1"}, inference: &http.Client{}}
 	c.inference.Transport = budgetTransport(func(r *http.Request) (*http.Response, error) {

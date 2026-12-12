@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/config"
+	"github.com/ethereum/zkapi/zkapi-clientd/internal/shadenet"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/zkapi"
 )
 
@@ -18,6 +19,7 @@ type configureAction func(context.Context, string, config.Config, string, setupP
 
 type configureOptions struct {
 	network, listen, relay, binary, proofs    string
+	shadenetToken                             string
 	exitRPC                                   string
 	bundlerURL, withdrawalFees                string
 	usd                                       string
@@ -33,7 +35,8 @@ func parseConfigureOptions(args []string, out io.Writer) (configureOptions, erro
 	f.SetOutput(out)
 	f.StringVar(&o.network, "network", "", "zkAPI network: mainnet or sepolia")
 	f.StringVar(&o.listen, "listen", "", "numeric loopback API address and port")
-	f.StringVar(&o.relay, "relay-url", "", "Wisp, socks5://IP:PORT, or conversation-isolated tor://IP:PORT; empty selects direct HTTPS")
+	f.StringVar(&o.relay, "relay-url", "", "Wisp, socks5://IP:PORT, tor://IP:PORT, or shadenet://IP:PORT; empty selects direct HTTPS")
+	f.StringVar(&o.shadenetToken, "shadenet-token", "", "token of the local shadenet proxy; required with --relay-url shadenet://IP:PORT ('none' clears it)")
 	f.StringVar(&o.binary, "zkapi-binary", "", "path to the installed zkAPI companion")
 	f.StringVar(&o.proofs, "proof-setup-dir", "", "path to the installed proving assets")
 	f.StringVar(&o.exitRPC, "exit-rpc-url", "", "your own Ethereum RPC for exits: deployment checks also use it and exit transactions are sent through it (HTTPS, or http:// to this machine; 'none' clears it)")
@@ -89,6 +92,15 @@ func parseConfigureOptions(args []string, out io.Writer) (configureOptions, erro
 	}
 	if o.fields["withdrawal-fees"] && o.withdrawalFees != "wallet" && o.withdrawalFees != "payout" {
 		return o, errors.New("withdrawal-fees must be wallet or payout")
+	}
+	if o.fields["shadenet-token"] {
+		if o.shadenetToken == "none" {
+			if !o.fields["relay-url"] || shadenet.IsShadenet(o.relay) {
+				return o, errors.New("clearing shadenet-token requires --relay-url to leave the shadenet transport")
+			}
+		} else if err := shadenet.ValidateToken(o.shadenetToken); err != nil {
+			return o, err
+		}
 	}
 	if o.fields["bundler-url"] && o.bundlerURL != "none" {
 		if err := zkapi.ValidateBundlerURL(o.bundlerURL); err != nil {
@@ -285,6 +297,12 @@ func applyConfigureOptions(c config.Config, o configureOptions) config.Config {
 	if o.fields["relay-url"] {
 		c.RelayURL = o.relay
 	}
+	if o.fields["shadenet-token"] {
+		c.ShadenetToken = o.shadenetToken
+		if o.shadenetToken == "none" {
+			c.ShadenetToken = ""
+		}
+	}
 	if o.fields["zkapi-binary"] {
 		c.ZKAPI.Binary = o.binary
 	}
@@ -316,6 +334,8 @@ func showConfigureSummary(c config.Config, ui setupPrompter) {
 	transport := "direct HTTPS"
 	if strings.HasPrefix(c.RelayURL, "tor://") {
 		transport = "Tor conversation isolation enabled (Tor IsolateSOCKSAuth required)"
+	} else if shadenet.IsShadenet(c.RelayURL) {
+		transport = "ShadeNet proxy enabled (local CONNECT proxy, token authenticated; every request opens its own tunnel)"
 	} else if strings.HasPrefix(c.RelayURL, "socks5://") {
 		transport = "SOCKS5 proxy enabled"
 	} else if c.RelayURL != "" {
@@ -396,7 +416,7 @@ func promptConfigure(ctx context.Context, c config.Config, ui setupPrompter, edi
 			// out of the prompt just as it is kept out of the status summary.
 			fallback = "keep"
 		}
-		value, err := ui.Ask(ctx, "Transport: direct, keep existing route, Wisp URL, or loopback socks5://IP:PORT", fallback)
+		value, err := ui.Ask(ctx, "Transport: direct, keep existing route, Wisp URL, loopback socks5://IP:PORT, tor://IP:PORT, or shadenet://IP:PORT", fallback)
 		if err != nil {
 			return c, err
 		}
@@ -411,8 +431,15 @@ func promptConfigure(ctx context.Context, c config.Config, ui setupPrompter, edi
 		} else if strings.EqualFold(value, "keep") {
 			candidate.RelayURL = c.RelayURL
 		}
+		if shadenet.IsShadenet(candidate.RelayURL) && candidate.ShadenetToken == "" {
+			token, err := ui.Ask(ctx, "ShadeNet proxy token (saved as shadenet_token; it is not printed back)", "")
+			if err != nil {
+				return c, err
+			}
+			candidate.ShadenetToken = strings.TrimSpace(token)
+		}
 		if err := config.Validate(candidate); err != nil {
-			ui.Printf("Invalid transport setting; enter direct, a valid Wisp URL, or a loopback SOCKS5 URL.\n")
+			ui.Printf("%s\n", err)
 			continue
 		}
 		c = candidate

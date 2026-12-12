@@ -114,8 +114,9 @@ Default `--rewriter-notice reasoning` flushes a local SSE prelude as soon as the
 user rewrite is available, before lease acquisition and target inference:
 
 - `choices[0].delta.reasoning_content`, labelled
-  `zkapi prompt rewrite — NOT target-model thinking`;
-- `zkapi_rewrite: {source, message_index, texts}` for custom UI adapters.
+  `lunarproxy prompt rewrite — NOT target-model thinking`;
+- `lunarproxy_rewrite: {source, message_index, texts}` for custom UI adapters
+  (the legacy `zkapi_rewrite` field name is still recognized by clients).
 
 This is UI metadata, not added to target input. Cached retries show the same
 preview; tool continuations do not repeat it. Backfilled older turns are protected

@@ -236,6 +236,55 @@ func TestConfigureNetworkEditsFollowDefaultVerifier(t *testing.T) {
 	}
 }
 
+func TestConfigureSavesShadenetTokenWithoutEchoing(t *testing.T) {
+	dir, _ := startTestConfig(t)
+	var output bytes.Buffer
+	ui := &terminalSetupPrompter{out: &output}
+	err := configure(context.Background(), dir, []string{"--relay-url", "shadenet://127.0.0.1:8080", "--shadenet-token", "tok_123-ABC"}, ui, &output, func(_ context.Context, _ string, c config.Config, _ string, _ setupPrompter, _ io.Writer) error {
+		if c.RelayURL != "shadenet://127.0.0.1:8080" || c.ShadenetToken != "tok_123-ABC" {
+			t.Fatal("ShadeNet transport and token were not saved together")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := config.Load(dir)
+	if err != nil || loaded.ShadenetToken != "tok_123-ABC" {
+		t.Fatalf("saved ShadeNet token missing: %v", err)
+	}
+	if strings.Contains(output.String(), "tok_123-ABC") {
+		t.Fatal("configure echoed the ShadeNet token")
+	}
+
+	// Clearing the token requires leaving the shadenet transport.
+	output.Reset()
+	ui = &terminalSetupPrompter{out: &output}
+	err = configure(context.Background(), dir, []string{"--relay-url", "", "--shadenet-token", "none"}, ui, &output, func(_ context.Context, _ string, c config.Config, _ string, _ setupPrompter, _ io.Writer) error {
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleared, err := config.Load(dir)
+	if err != nil || cleared.ShadenetToken != "" {
+		t.Fatalf("ShadeNet token was not cleared: %v", err)
+	}
+
+	// Saving the transport without any token must fail validation.
+	dir2, original2 := startTestConfig(t)
+	ui = &terminalSetupPrompter{out: &output}
+	if err := configure(context.Background(), dir2, []string{"--relay-url", "shadenet://127.0.0.1:8080"}, ui, io.Discard, func(_ context.Context, _ string, _ config.Config, _ string, _ setupPrompter, _ io.Writer) error {
+		return nil
+	}); err == nil {
+		t.Fatal("ShadeNet transport saved without a token")
+	}
+	unchanged, err := config.Load(dir2)
+	if err != nil || unchanged.RelayURL != original2.RelayURL {
+		t.Fatalf("failed configure changed the saved relay: %v", err)
+	}
+}
+
 func TestConfigureEditDoesNotEchoSavedRelayCredential(t *testing.T) {
 	dir, original := startTestConfig(t)
 	next := original

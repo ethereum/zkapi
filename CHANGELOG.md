@@ -10,7 +10,40 @@ act on.
 
 Folded into 0.2.0's notes at release.
 
+### Fixed
+
+- **A dropped tunnel or a rate-limited RPC no longer kills a healthy
+  serve.** Through a ShadeNet or Tor relay, a fresh circuit sometimes fails
+  (`the RPC ... is unavailable`, `payment RPC unavailable`), and both the
+  deployment checks and the wallet's payment reads answered a single lost
+  call with a fatal exit — turning one momentary blip into a crash loop.
+  Both now retry a call that did not answer (transport failure or non-200)
+  after 1s, 5s, 15s and 30s against the same RPC, matching the exit-RPC
+  behavior; refused or malformed answers stay final, and a signed send is
+  never retried in-process (its recovery replays the journaled bytes
+  instead).
+
+- **`config --shadenet-token` was rejected by the settings-only editor.**
+  With saved-settings flags such as `--relay-url` (and no `--setup`), the
+  `config` subcommand dispatched to its settings editor before the
+  configure path, which did not define the flag: `zkapi-clientd config
+  --relay-url shadenet://127.0.0.1:8118 --shadenet-token TOKEN` failed with
+  "flag provided but not defined". The editor now accepts it with the same
+  rules as the configure path (validated token; `none` clears it only when
+  `--relay-url` leaves the shadenet transport).
+
 ### Added
+
+- **ShadeNet transport.** `relay_url` `shadenet://IP:PORT` with the new
+  `--shadenet-token TOKEN` routes destination HTTPS through a local ShadeNet
+  CONNECT proxy (`github.com/dmarzzz/shade-tree-node`, `shadenet proxy`)
+  instead of Tor: one shared Basic credential (`shadenet:<token>`) on every
+  CONNECT request, numeric loopback address only, remote DNS, verified
+  destination TLS, and fail-closed behavior with no direct fallback. The
+  managed companion keeps its local CONNECT bridge for payment traffic;
+  external companions, conversation isolation and cover traffic remain
+  Tor-only. `config` and `config --status` print the token redacted. See
+  [ShadeNet](zkapi-clientd/docs/CLI_ZKAPI.md#shadenet).
 
 - **Fixed-price tickets.** An optional billing mode beside metered leases:
   `zkapi serverd --ticket-catalog FILE` sells OA-mirroring tiers at a fixed

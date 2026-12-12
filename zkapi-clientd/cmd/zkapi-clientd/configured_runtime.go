@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/relay"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/config"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/zkapi"
 )
@@ -34,6 +33,8 @@ func configuredRuntime(expected config.Config) startRuntime {
 // A reserved withdrawal or uncertain transaction is never replaced.
 func runConfiguredServe(ctx context.Context, dir string, c, expected config.Config, out io.Writer) error {
 	ctx = context.WithValue(ctx, coverServeKey{}, true)
+	createInferenceGate(dir)
+	defer clearInferenceGate(dir)
 	ui := &noninteractiveSetup{out: out}
 	runtime := configuredRuntime(expected)
 	runtime.testnet = checkSepoliaAccess
@@ -73,7 +74,7 @@ func (w setupUIWriter) Write(p []byte) (int, error) {
 func checkConfiguredZKAPI(ctx context.Context, c config.Config, _, _ string, ui setupPrompter) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	client, err := relay.NewClient(c.RelayURL)
+	client, err := newRelayClient(c)
 	if err != nil {
 		return err
 	}

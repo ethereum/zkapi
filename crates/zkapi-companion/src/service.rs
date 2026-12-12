@@ -1151,9 +1151,22 @@ impl AuthService {
         request_limit_micro_usd: u128,
     ) -> Result<tokio::sync::MutexGuard<'_, Option<ActiveOpenRouterLease>>, AuthError> {
         use sha3::{Digest, Keccak256};
-        self.ensure_scheme_agreement().await?;
+        let step = |name: &'static str| tracing::debug!("lease step: {name} start");
+        let step_failed = |name: &'static str, error: &AuthError| {
+            tracing::warn!("lease step: {name} failed: {error}");
+        };
+        let traced = |name: &'static str| {
+            step(name);
+        };
+        self.ensure_scheme_agreement().await.map_err(|e| {
+            step_failed("scheme-agreement", &e);
+            e
+        })?;
         let mut slot = self.direct_lease.lock().await;
-        self.oa_check_spending().await?;
+        self.oa_check_spending().await.map_err(|e| {
+            step_failed("check-spending", &e);
+            e
+        })?;
         if let Some(lease) = slot.as_ref() {
             let marker = self.config.state_dir.join("oa-issued-leases").join(format!(
                 "{:x}",
@@ -1169,13 +1182,22 @@ impl AuthService {
                 *slot = None;
             }
         }
+        traced("ensure-lease");
         self.ensure_direct_openrouter_lease(
             &mut slot,
             "oa-single-use",
             Some(request_limit_micro_usd),
         )
-        .await?;
-        let request = self.prepare_direct_lease_request(None).await?;
+        .await
+        .map_err(|e| {
+            step_failed("ensure-lease", &e);
+            e
+        })?;
+        traced("prepare-request");
+        let request = self.prepare_direct_lease_request(None).await.map_err(|e| {
+            step_failed("prepare-request", &e);
+            e
+        })?;
         self.check_request_budget(&request, request_limit_micro_usd)?;
         let lease = slot
             .as_mut()
@@ -1184,9 +1206,14 @@ impl AuthService {
             .verification
             .as_ref()
             .ok_or_else(|| AuthError::KeyVerification("missing OA key evidence".into()))?;
+        traced("verify-key");
         let outcome = self
             .verify_oa_key(&lease.api_key, lease.expires_at, evidence)
-            .await?;
+            .await
+            .map_err(|e| {
+                step_failed("verify-key", &e);
+                e
+            })?;
         if now_seconds().saturating_add(1) >= lease.expires_at {
             return Err(AuthError::KeyVerification(
                 "key expired during verification".into(),

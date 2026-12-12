@@ -64,7 +64,9 @@ Older binaries may reject the new `cover` field; clear it before rollback.
   pool avoids creating a new isolation identity for every dummy request.
 - Authenticated `tor://` only: remote DNS, verified destination TLS, no direct
   or unauthenticated fallback, no global NEWNYM. Environment HTTP proxies are
-  ignored. HTTP connections are not kept alive across requests.
+  ignored. HTTP connections are not kept alive across requests. ShadeNet
+  (`shadenet://`) routing cannot host cover traffic; configuring cover there
+  fails.
 - Only cancellation is inherited from the daemon, not diagnostics, wallet state,
   rewriter context or conversation identity. No individual request logs; once
   per minute and at shutdown, aggregate attempted/succeeded/failed/skipped and

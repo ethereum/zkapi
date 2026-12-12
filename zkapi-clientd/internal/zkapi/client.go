@@ -156,6 +156,20 @@ func (e *Error) Error() string {
 	if e.Status == http.StatusPaymentRequired {
 		return "zkAPI private balance needs funding; run zkapi-clientd config --setup to add funding"
 	}
+	// A 409 is not always a pending lease: the companion also uses it for a
+	// wallet lock held by another process and for settlement/session
+	// conflicts. Keep those distinguishable so the operator does not chase
+	// wallet recovery when the real problem is a stale walletd.
+	switch e.Code {
+	case "wallet_busy":
+		return "zkAPI wallet is busy: another zkapi-walletd process holds the wallet lock; stop the other daemon/walletd and retry"
+	case "pending_request", "lease_pending":
+		return "zkAPI wallet has a pending lease; wait for settlement or recover it"
+	case "pending_settlement":
+		return "zkAPI wallet has a pending settlement; wait for it to finish"
+	case "lease_session_conflict":
+		return "zkAPI lease session conflict; wait for the current request to settle"
+	}
 	if e.Status == http.StatusConflict {
 		return "zkAPI wallet has a pending lease; wait for settlement or recover it"
 	}
@@ -340,6 +354,14 @@ func (c *Client) request(ctx context.Context, method, path string, body []byte) 
 				case "lease_pending", "pending_settlement", "pending_request", "withdrawal_pending", "withdrawal_conflict", "testnet_password_required", "unsettled_request_state", "unsettled_clearance_reserved", "clearance_reserved_state", "ownership_proof_sent",
 					// The concession exit (design §6.3, §6.4).
 					"escape_required", "conceded_mismatch", "device_not_newest", "exit_locked", "note_near_expiry", "bound_fixed_at_state", "invalid_successor", "late_successor", "exit_lock_conflict":
+					return nil, &Error{response.StatusCode, code}
+				case "wallet_busy", "lease_session_conflict", "upstream_error", "indexer_error", "key_verification_failed", "no_active_note", "insufficient_balance", "deposit_pending", "invalid_input", "serialization_error", "wallet_error":
+					// Codes the companion defines locally. Only the code and
+					// status cross this boundary, never the response body, so
+					// keeping their identity is safe and turns an opaque
+					// rejection into a diagnosable one. Funding (402) and
+					// conflict (409) codes still reach the established
+					// status-based handling downstream.
 					return nil, &Error{response.StatusCode, code}
 				}
 			}

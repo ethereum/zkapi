@@ -46,6 +46,14 @@ interleaved or edited chats rotate conservatively. This is not a multi-user
 security boundary, a guarantee of different exit IPs, or protection against
 traffic timing analysis. See [Tor mode](CLI_ZKAPI.md#tor).
 
+`shadenet://IP:PORT` mode sends the same destination HTTPS through a ShadeNet
+CONNECT proxy with one shared Basic credential. It hides the source IP from
+destination services and fails closed with no direct fallback, but has no
+per-conversation isolation: a single route carries all traffic, so the
+provider can link requests across time. The proxy sees destination names and
+timing; TLS content stays opaque. The managed companion's payment traffic
+keeps its local CONNECT bridge. See [ShadeNet](CLI_ZKAPI.md#shadenet).
+
 The client keeps the deployed manifest/contract pins and normal station/key
 verification binding. Unverified continuation requires the compiled `oa-station`
 Ed25519 public key, scoped to `https://verifier2.openanonymity.ai`, and local

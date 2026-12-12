@@ -15,7 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/relay"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/config"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/zkapi"
 	"golang.org/x/sys/unix"
@@ -492,6 +491,8 @@ func guidedStart(ctx context.Context, dir string, options startOptions, ui setup
 	if err != nil {
 		return err
 	}
+	// Funding/recovery has finished; allow lease-issuing inference routes.
+	markInferenceReady(dir)
 	if err := life.Err(); err != nil {
 		return err
 	}
@@ -559,7 +560,7 @@ func probeSetupService(ctx context.Context, c config.Config) (bool, error) {
 }
 
 func checkSetupCompanion(ctx context.Context, c config.Config) error {
-	client, err := relay.NewClient(c.RelayURL)
+	client, err := newRelayClient(c)
 	if err != nil {
 		return err
 	}

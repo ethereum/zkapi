@@ -35,6 +35,13 @@ client does not launch Tor. Rewriting connects directly, outside Tor. Cover
 requires explicit destinations you control or have permission to poll; 5/s can
 consume substantial bandwidth. Neither feature guarantees anonymity.
 
+A ShadeNet CONNECT proxy replaces Tor with
+`config --relay-url shadenet://127.0.0.1:9403 --shadenet-token TOKEN`: one
+shared Basic credential, numeric loopback address only, no direct fallback and
+no per-conversation isolation. `--shadenet-token none` clears a saved token
+(and requires `--relay-url` to leave the ShadeNet transport). See
+[ShadeNet](CLI_ZKAPI.md#shadenet).
+
 Web search is on by default, including for older profiles without `web_search`.
 Use `config --web-search=false` to disable automatic search or
 `config --web-search=true` to restore it. The saved boolean appears in `config`

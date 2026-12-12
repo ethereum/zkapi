@@ -79,7 +79,45 @@ type rpcCaller struct {
 	client *http.Client
 }
 
+// errRPCNoAnswer marks a call whose RPC did not answer: a transport
+// failure, or an HTTP status other than 200 (a 429 rate limit, a 5xx).
+// Such a call is retried against the same URL; a refused or malformed
+// answer is final and never retried.
+var errRPCNoAnswer = errors.New("the RPC did not answer")
+
+// rpcNoAnswerError carries the user-facing text of an RPC that did not
+// answer while matching errRPCNoAnswer for errors.Is.
+type rpcNoAnswerError struct{ url string }
+
+func (e *rpcNoAnswerError) Error() string {
+	return fmt.Sprintf("the RPC %s is unavailable", e.url)
+}
+
+func (e *rpcNoAnswerError) Is(target error) bool { return target == errRPCNoAnswer }
+
+// noAnswerErr is the error for an RPC that did not answer.
+func noAnswerErr(url string) error { return &rpcNoAnswerError{url: url} }
+
+// rpcRetryDelays are the waits before each retry of an RPC call that did
+// not answer: a dropped tunnel or a rate limit is often momentary, but a
+// congested relay can stay down for a minute, so the budget spans that.
+var rpcRetryDelays = []time.Duration{time.Second, 5 * time.Second, 15 * time.Second, 30 * time.Second}
+
 func (r rpcCaller) call(ctx context.Context, method string, params []any, result any) error {
+	for attempt := 0; ; attempt++ {
+		err := r.callOnce(ctx, method, params, result)
+		if !errors.Is(err, errRPCNoAnswer) || attempt == len(rpcRetryDelays) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(rpcRetryDelays[attempt]):
+		}
+	}
+}
+
+func (r rpcCaller) callOnce(ctx context.Context, method string, params []any, result any) error {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
@@ -90,12 +128,12 @@ func (r rpcCaller) call(ctx context.Context, method string, params []any, result
 	req.Header.Set("Content-Type", "application/json")
 	response, err := r.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("the RPC %s is unavailable", r.url)
+		return noAnswerErr(r.url)
 	}
 	defer response.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(response.Body, (1<<20)+1))
 	if err != nil || len(raw) > 1<<20 || response.StatusCode != http.StatusOK {
-		return fmt.Errorf("the RPC %s is unavailable", r.url)
+		return noAnswerErr(r.url)
 	}
 	var envelope struct {
 		Result json.RawMessage `json:"result"`

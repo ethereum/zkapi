@@ -665,11 +665,18 @@ var errAddressRPCUnavailable = errors.New("payment RPC unavailable; retry the sa
 // errExitRPCUnavailable is the owner's exit RPC failing after its retries.
 var errExitRPCUnavailable = errors.New("the exit RPC (--exit-rpc-url) did not answer; nothing was read from or sent through another RPC in its place. Retry, or configure another exit RPC")
 
-// exitRPCRetryDelays are the waits before each retry of an exit RPC call
-// that did not answer (exitConfig).
-var exitRPCRetryDelays = []time.Duration{time.Second, 3 * time.Second}
+// pinnedRPCRetryDelays are the waits before each retry of a pinned-RPC call
+// that did not answer: a dropped tunnel or a rate limit is often momentary.
+// The exit RPC reuses the same waits.
+var pinnedRPCRetryDelays = rpcRetryDelays
 
 var errAddressRPCResponse = errors.New("invalid payment RPC response; retry the saved funding attempt")
+
+// IsTransientRPC reports whether err is a payment/exit RPC that did not
+// answer. These reads are safe to retry; signed sends use their journal.
+func IsTransientRPC(err error) bool {
+	return errors.Is(err, errAddressRPCUnavailable) || errors.Is(err, errExitRPCUnavailable)
+}
 
 func (h *FundingHandler) addressRPC(ctx context.Context, config fundingConfig, method string, params []any, result any) error {
 	raw, refused, err := h.addressRPCRaw(ctx, config, method, params)
@@ -688,24 +695,26 @@ func (h *FundingHandler) addressRPC(ctx context.Context, config fundingConfig, m
 // addressRPCRaw is addressRPC with the answer unparsed: the result, or the
 // JSON-RPC error the node answered (which is final, never retried).
 func (h *FundingHandler) addressRPCRaw(ctx context.Context, config fundingConfig, method string, params []any) (json.RawMessage, *rpcError, error) {
-	if !config.exitOnly {
-		return h.addressRPCAt(ctx, config.RPC, method, params)
-	}
-	// An escape through the owner's exit RPC: a call it did not answer is
-	// retried there, never asked of the pinned RPC (exitConfig). An answer
-	// it refused (a JSON-RPC error) is final, as for any RPC.
+	// A call that did not answer is retried against the same RPC (the exit
+	// RPC when exitOnly): a dropped tunnel or a rate limit is often
+	// momentary, and an unanswered read or signed send is safe to repeat.
+	// An answer the RPC refused is final, as for any RPC. A signed send is
+	// not retried in this process: its answer may have been lost after the
+	// node accepted the transaction, and recovery replays the journaled
+	// bytes instead (the deposit or approval stays pending).
+	retryable := method != "eth_sendRawTransaction"
 	for attempt := 0; ; attempt++ {
 		raw, refused, err := h.addressRPCAt(ctx, config.RPC, method, params)
-		if !errors.Is(err, errAddressRPCUnavailable) {
+		if !retryable || !errors.Is(err, errAddressRPCUnavailable) || attempt == len(pinnedRPCRetryDelays) {
+			if config.exitOnly && errors.Is(err, errAddressRPCUnavailable) {
+				err = errExitRPCUnavailable
+			}
 			return raw, refused, err
-		}
-		if attempt == len(exitRPCRetryDelays) {
-			return nil, nil, errExitRPCUnavailable
 		}
 		select {
 		case <-ctx.Done():
-			return nil, nil, errExitRPCUnavailable
-		case <-time.After(exitRPCRetryDelays[attempt]):
+			return nil, nil, err
+		case <-time.After(pinnedRPCRetryDelays[attempt]):
 		}
 	}
 }
@@ -965,7 +974,14 @@ func (h *FundingHandler) signAddressTransaction(ctx context.Context, config fund
 		}
 		cap := new(big.Int).Quo(ceiling, new(big.Int).SetUint64(gasLimit))
 		if cap.Cmp(fees.Minimum) < 0 {
-			return errAddressQuoteChanged
+			// The approval fixes the principal, not the fee cap: rotating
+			// public RPCs disagree on the fee view, so a saved cap can sit
+			// below the live minimum seconds after quoting. Adopt the live
+			// minimum instead of refusing; the affordability clamp below
+			// keeps the signed total inside the balance, and the
+			// minimum-required check still refuses when even the minimum
+			// fee does not fit.
+			cap.Set(fees.Minimum)
 		}
 		if fees.Max.Cmp(cap) > 0 {
 			fees.Max.Set(cap)
