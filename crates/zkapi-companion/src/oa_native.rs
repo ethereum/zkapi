@@ -203,6 +203,16 @@ fn block_identity(block: &Value) -> Result<(&str, &str), AuthError> {
     Ok((number, hash))
 }
 pub(crate) async fn verified_quote(config: &AuthConfig) -> Result<Quote, AuthError> {
+    // Leg-by-leg diagnostics: every failure below collapses to the same
+    // invalid() so a caller cannot probe the oracle; the trace exists only
+    // locally and carries no secret material (URLs, status codes, and the
+    // non-secret round id only).
+    let leg = |what: &'static str| tracing::debug!("billing quote: leg {what} start");
+    let failed = |what: &'static str| {
+        tracing::warn!("billing quote: leg {what} failed");
+        invalid()
+    };
+    leg("oracle-fetch");
     let response = zkapi_client::testnet_auth::request(
         config.chain_id,
         &config.protocol_server_url,
@@ -215,15 +225,24 @@ pub(crate) async fn verified_quote(config: &AuthConfig) -> Result<Quote, AuthErr
     .timeout(std::time::Duration::from_secs(20))
     .send()
     .await
-    .map_err(|_| invalid())?;
-    let proposed = json_response(zkapi_client::testnet_auth::check_response(response)?).await?;
-    let quote: Quote = serde_json::from_value(proposed).map_err(|_| invalid())?;
-    quote.validate(config)?;
-    if hex_u128(&rpc(config, "eth_chainId", json!([])).await?)? != config.chain_id as u128 {
-        return Err(invalid());
+    .map_err(|_| failed("oracle-fetch"))?;
+    let status = response.status();
+    if !status.is_success() {
+        tracing::warn!("billing quote: oracle HTTP {status}");
     }
-    let block = rpc(config, "eth_getBlockByNumber", json!(["finalized", false])).await?;
-    let (number, hash) = block_identity(&block)?;
+    let proposed = json_response(zkapi_client::testnet_auth::check_response(response)?)
+        .await
+        .map_err(|_| failed("oracle-body"))?;
+    let quote: Quote = serde_json::from_value(proposed).map_err(|_| failed("oracle-shape"))?;
+    quote.validate(config).map_err(|_| failed("oracle-validate"))?;
+    tracing::debug!("billing quote: round {} answer {}", quote.round_id, quote.answer);
+    leg("rpc-chainid");
+    if hex_u128(&rpc(config, "eth_chainId", json!([])).await.map_err(|_| failed("rpc-chainid"))?)? != config.chain_id as u128 {
+        return Err(failed("rpc-chainid"));
+    }
+    leg("rpc-finalized");
+    let block = rpc(config, "eth_getBlockByNumber", json!(["finalized", false])).await.map_err(|_| failed("rpc-finalized"))?;
+    let (number, hash) = block_identity(&block).map_err(|_| failed("rpc-finalized-shape"))?;
     let vault = format!(
         "0x{}",
         config.contract_address.as_bytes()[12..]
@@ -232,36 +251,51 @@ pub(crate) async fn verified_quote(config: &AuthConfig) -> Result<Quote, AuthErr
             .collect::<String>()
     );
     for (data, expected) in [("0x4d1352fd", 1_000_000_000u128), ("0x631b2f10", 0)] {
+        let label = if data == "0x4d1352fd" { "rpc-vault-units" } else { "rpc-vault-token" };
+        leg(label);
         let result = rpc(
             config,
             "eth_call",
             json!([{"to":vault,"data":data},"latest"]),
         )
-        .await?;
-        if result.as_str().is_none_or(|s| s.len() != 66) || hex_u128(&result)? != expected {
+        .await
+        .map_err(|_| failed(label))?;
+        if result.as_str().is_none_or(|s| s.len() != 66) {
+            tracing::warn!("billing quote: leg {label} returned an unusable value");
+            return Err(invalid());
+        }
+        let got = hex_u128(&result).map_err(|_| failed(label))?;
+        if got != expected {
+            tracing::warn!("billing quote: leg {label} vault getter disagrees");
             return Err(invalid());
         }
     }
+    leg("rpc-feed-decimals");
     let decimals = rpc(
         config,
         "eth_call",
         json!([{"to":config.native_price_feed_address,"data":"0x313ce567"},number]),
     )
-    .await?;
-    if hex_u128(&decimals)? != quote.decimals as u128 {
+    .await
+    .map_err(|_| failed("rpc-feed-decimals"))?;
+    if hex_u128(&decimals).map_err(|_| failed("rpc-feed-decimals"))? != quote.decimals as u128 {
+        tracing::warn!("billing quote: leg rpc-feed-decimals decimals disagree");
         return Err(invalid());
     }
+    leg("rpc-feed-round");
     let encoded = rpc(
         config,
         "eth_call",
         json!([{"to":config.native_price_feed_address,"data":"0xfeaf968c"},number]),
     )
-    .await?;
-    let encoded = encoded.as_str().ok_or_else(invalid)?;
+    .await
+    .map_err(|_| failed("rpc-feed-round"))?;
+    let encoded = encoded.as_str().ok_or_else(|| failed("rpc-feed-round-shape"))?;
     if encoded.len() != 322
         || !encoded.starts_with("0x")
         || !encoded[2..].bytes().all(|b| b.is_ascii_hexdigit())
     {
+        tracing::warn!("billing quote: leg rpc-feed-round returned an unusable encoding");
         return Err(invalid());
     }
     let words = (0..5)
@@ -272,22 +306,26 @@ pub(crate) async fn verified_quote(config: &AuthConfig) -> Result<Quote, AuthErr
             )))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    if words[0] != decimal(&quote.round_id)?
-        || words[1] != decimal(&quote.answer)?
+    if words[0] != decimal(&quote.round_id).map_err(|_| failed("rpc-feed-round-words"))?
+        || words[1] != decimal(&quote.answer).map_err(|_| failed("rpc-feed-round-words"))?
         || words[2] == 0
         || words[2] > words[3]
         || words[3] != quote.updated_at as u128
         || words[4] < words[0]
     {
+        tracing::warn!("billing quote: leg rpc-feed-round words disagree with the oracle");
         return Err(invalid());
     }
-    let canonical = rpc(config, "eth_getBlockByNumber", json!([number, false])).await?;
-    let (_, canonical_hash) = block_identity(&canonical)?;
+    leg("rpc-canonical");
+    let canonical = rpc(config, "eth_getBlockByNumber", json!([number, false])).await.map_err(|_| failed("rpc-canonical"))?;
+    let (_, canonical_hash) = block_identity(&canonical).map_err(|_| failed("rpc-canonical-shape"))?;
     if !canonical_hash.eq_ignore_ascii_case(hash)
-        || hex_u128(&rpc(config, "eth_chainId", json!([])).await?)? != config.chain_id as u128
+        || hex_u128(&rpc(config, "eth_chainId", json!([])).await.map_err(|_| failed("rpc-canonical-chainid"))?)? != config.chain_id as u128
     {
+        tracing::warn!("billing quote: leg rpc-canonical block identity disagrees");
         return Err(invalid());
     }
+    tracing::info!("billing quote: fully verified");
     Ok(quote)
 }
 pub(crate) fn saved_quote(config: &AuthConfig, payload: &str) -> Result<Option<Quote>, AuthError> {
