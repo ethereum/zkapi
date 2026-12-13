@@ -222,10 +222,29 @@ func NewClient(relayURL, token string) (*http.Client, error) {
 	}, nil
 }
 
-// keyedTransport keeps one HTTP connection pool per provider credential. The
-// daemon gives each conversation a distinct lease/API key, so a pool is also
-// a conversation boundary: keep-alive never links two conversations through
-// the same tunnel. Public metadata requests (no Authorization) share a pool.
+type conversationKey struct{}
+
+// WithConversation marks a request context with the daemon's conversation
+// identity. The transport uses it to keep one tunnel for all requests in a
+// conversation, including public policy/catalog reads that carry no provider
+// credential.
+func WithConversation(ctx context.Context, identity string) context.Context {
+	if identity == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, conversationKey{}, identity)
+}
+
+func conversationFrom(ctx context.Context) string {
+	identity, _ := ctx.Value(conversationKey{}).(string)
+	return identity
+}
+
+// keyedTransport keeps one HTTP connection pool per conversation. The daemon
+// gives each conversation a distinct identity and provider key, so a pool is
+// also a conversation boundary: keep-alive never links two conversations
+// through the same tunnel. Requests without a conversation identity share a
+// pool per provider credential (or one public pool).
 type keyedTransport struct {
 	dial func(context.Context, string, string) (net.Conn, error)
 
@@ -298,9 +317,11 @@ func (k *keyedTransport) evict(key string, entry *keyedEntry) {
 
 func (k *keyedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	key := ""
-	if auth := req.Header.Get("Authorization"); auth != "" {
+	if identity := conversationFrom(req.Context()); identity != "" {
+		key = "conversation:" + identity
+	} else if auth := req.Header.Get("Authorization"); auth != "" {
 		digest := sha256.Sum256([]byte(auth))
-		key = string(digest[:])
+		key = "credential:" + string(digest[:])
 	}
 	return k.transportFor(key).RoundTrip(req)
 }

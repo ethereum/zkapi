@@ -279,9 +279,10 @@ verification and remote name resolution, and fails closed: a refused tunnel
 or unreachable proxy is an error, never a direct fallback.
 
 ShadeNet has no Tor-style circuit isolation, but the daemon scopes provider
-credentials and tunnel pools to the current conversation: sequential requests
-with the same lease reuse one CONNECT tunnel (avoiding a fresh proof and queue
-wait), while a new conversation gets a fresh key and tunnel. The proxy
+credentials and tunnel pools to the current conversation: policy, catalog and
+inference requests in one conversation share one CONNECT tunnel (avoiding a
+fresh proof and queue wait), while a new conversation gets a fresh key and
+tunnel. The proxy
 credential itself is shared, and the proxy sees destinations and timing, never
 TLS plaintext. Cover traffic remains Tor-only and cannot run in ShadeNet mode.
 The managed companion still receives its payment traffic through the daemon's

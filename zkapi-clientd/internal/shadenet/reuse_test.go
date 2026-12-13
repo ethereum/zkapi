@@ -71,4 +71,30 @@ func TestKeyedTransportReusesTunnelPerCredential(t *testing.T) {
 	if got := dials.Load(); got != 3 {
 		t.Fatalf("public requests should share one separate tunnel: %d", got)
 	}
+
+	// A conversation's public policy reads and credentialed inference share
+	// one tunnel; another conversation gets its own.
+	getCtx := func(identity, key string) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, server.URL, nil)
+		req = req.WithContext(WithConversation(context.Background(), identity))
+		if key != "" {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+	}
+	getCtx("conv-a", "")
+	getCtx("conv-a", "key-a")
+	if got := dials.Load(); got != 4 {
+		t.Fatalf("conversation policy/inference did not share a tunnel: %d", got)
+	}
+	getCtx("conv-b", "key-a")
+	if got := dials.Load(); got != 5 {
+		t.Fatalf("different conversation reused a tunnel: %d", got)
+	}
 }

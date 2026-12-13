@@ -20,6 +20,7 @@ import (
 
 	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/activity"
 	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/relay"
+	"github.com/ethereum/zkapi/zkapi-clientd/internal/shadenet"
 )
 
 const (
@@ -452,6 +453,12 @@ func (c *Client) Complete(ctx context.Context, body json.RawMessage) (*http.Resp
 			return nil, err
 		}
 		c.reportConversation(ctx, previous)
+	}
+	if c.config.ShadenetMode && identity != "" {
+		// Policy/catalog reads and the inference request must share one
+		// tunnel; otherwise the metadata tunnel sits idle during a long
+		// inference and the proxy closes it before the next turn.
+		ctx = shadenet.WithConversation(ctx, identity)
 	}
 	if c.ticketMode() {
 		ticket, err := c.acquireTicket(ctx, body)
