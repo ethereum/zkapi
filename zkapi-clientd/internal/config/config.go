@@ -364,6 +364,10 @@ func readConfig(dir string) (Config, error) {
 		*Config
 		ReuseWindow json.RawMessage `json:"key_reuse_window_seconds"`
 		WebSearch   json.RawMessage `json:"web_search"`
+		// LegacyRewriter accepts the removed prompt-rewriter section so old
+		// profiles still load. It is intentionally not stored: the next save
+		// drops it, and rewriting now lives in lunarproxy.
+		LegacyRewriter json.RawMessage `json:"rewriter"`
 	}{Config: &c}
 	d := json.NewDecoder(io.LimitReader(f, 1<<20))
 	d.DisallowUnknownFields()

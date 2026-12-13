@@ -12,6 +12,41 @@ import (
 	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/cover"
 )
 
+func TestLoadDropsLegacyRewriterSection(t *testing.T) {
+	dir := t.TempDir()
+	c, err := Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var object map[string]any
+	if json.Unmarshal(raw, &object) != nil {
+		t.Fatal("marshal default config")
+	}
+	object["rewriter"] = map[string]any{"url": "http://127.0.0.1:8012", "model": "old", "api_key": "secret"}
+	raw, err = json.Marshal(object)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := readConfig(dir)
+	if err != nil {
+		t.Fatalf("legacy rewriter section rejected: %v", err)
+	}
+	saved, err := json.Marshal(loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(saved), "rewriter") {
+		t.Fatalf("legacy rewriter section was not dropped: %s", saved)
+	}
+}
+
 func TestInitPrivateAndNeverClobbers(t *testing.T) {
 	c, err := Default()
 	if err != nil {
