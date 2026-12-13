@@ -35,8 +35,9 @@ guarantee anonymity.
 
 A ShadeNet CONNECT proxy replaces Tor with
 `config --relay-url shadenet://127.0.0.1:9403 --shadenet-token TOKEN`: one
-shared Basic credential, numeric loopback address only, no direct fallback and
-no per-conversation isolation. `--shadenet-token none` clears a saved token
+shared Basic credential, numeric loopback address only, no direct fallback.
+Provider credentials and tunnel pools are scoped per conversation; the proxy
+credential itself is shared. `--shadenet-token none` clears a saved token
 (and requires `--relay-url` to leave the ShadeNet transport). See
 [ShadeNet](CLI_ZKAPI.md#shadenet).
 

@@ -278,15 +278,16 @@ numeric loopback address, uses HTTPS CONNECT with destination certificate
 verification and remote name resolution, and fails closed: a refused tunnel
 or unreachable proxy is an error, never a direct fallback.
 
-Unlike explicit Tor mode, ShadeNet has no per-conversation isolation: all
-destination traffic shares one route and one credential, so the provider can
-link requests across time. Conversation isolation and payment separation stay
-Tor-only features. Cover traffic is also Tor-only and cannot run in ShadeNet
-mode. The managed companion still receives its payment traffic through the
-daemon's local CONNECT bridge, which routes over ShadeNet in this mode;
-external companions are rejected. The proxy sees the destinations the daemon
-connects to and their timing, never TLS plaintext. `config` and
-`config --status` print the token redacted.
+ShadeNet has no Tor-style circuit isolation, but the daemon scopes provider
+credentials and tunnel pools to the current conversation: sequential requests
+with the same lease reuse one CONNECT tunnel (avoiding a fresh proof and queue
+wait), while a new conversation gets a fresh key and tunnel. The proxy
+credential itself is shared, and the proxy sees destinations and timing, never
+TLS plaintext. Cover traffic remains Tor-only and cannot run in ShadeNet mode.
+The managed companion still receives its payment traffic through the daemon's
+local CONNECT bridge, which routes over ShadeNet in this mode; external
+companions are rejected. `config` and `config --status` print the token
+redacted.
 
 ## Live diagnostics
 

@@ -24,6 +24,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"crypto/tls"
@@ -204,28 +205,114 @@ func responseCause(line string, buffered *bufio.Reader) string {
 	return fmt.Sprintf(" (HTTP %s)", strings.TrimSpace(line))
 }
 
-// NewClient mirrors relay.NewClient's HTTPS-only, cookie-free, unpooled
-// posture with every connection opened through the ShadeNet proxy. Fresh
-// tunnels per request keep provider-visible identifiers unpinned.
+// NewClient mirrors relay.NewClient's HTTPS-only, cookie-free posture with
+// every connection opened through the ShadeNet proxy. Tunnels are reused only
+// for requests carrying the same provider credential (the Authorization
+// header), which the daemon scopes to one conversation/key. Different
+// conversations therefore do not share a tunnel, while sequential requests in
+// one conversation avoid a fresh proof-gated CONNECT each time.
 func NewClient(relayURL, token string) (*http.Client, error) {
 	dialContext, err := Dial(relayURL, token)
 	if err != nil {
 		return nil, err
 	}
-	t := &http.Transport{
+	return &http.Client{
+		Transport:     httpsOnly{newKeyedTransport(dialContext)},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}, nil
+}
+
+// keyedTransport keeps one HTTP connection pool per provider credential. The
+// daemon gives each conversation a distinct lease/API key, so a pool is also
+// a conversation boundary: keep-alive never links two conversations through
+// the same tunnel. Public metadata requests (no Authorization) share a pool.
+type keyedTransport struct {
+	dial func(context.Context, string, string) (net.Conn, error)
+
+	mu      sync.Mutex
+	entries map[string]*keyedEntry
+}
+
+type keyedEntry struct {
+	transport *http.Transport
+	timer     *time.Timer
+}
+
+const (
+	maxKeyedTransports = 128
+	keyedTransportTTL  = 10 * time.Minute
+	keyedIdleTimeout   = 45 * time.Second
+)
+
+func newKeyedTransport(dial func(context.Context, string, string) (net.Conn, error)) *keyedTransport {
+	return &keyedTransport{dial: dial, entries: make(map[string]*keyedEntry)}
+}
+
+func (k *keyedTransport) transportFor(key string) *http.Transport {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if entry, ok := k.entries[key]; ok {
+		entry.timer.Reset(keyedTransportTTL)
+		return entry.transport
+	}
+	transport := &http.Transport{
 		Proxy:                  nil,
-		DialContext:            dialContext,
+		DialContext:            k.dial,
 		TLSClientConfig:        tlsConfig,
 		TLSHandshakeTimeout:    20 * time.Second,
 		ResponseHeaderTimeout:  3 * time.Minute,
-		DisableKeepAlives:      true,
 		DisableCompression:     true,
 		MaxResponseHeaderBytes: 1 << 20,
+		MaxIdleConns:           4,
+		MaxIdleConnsPerHost:    1,
+		MaxConnsPerHost:        4,
+		IdleConnTimeout:        keyedIdleTimeout,
 	}
-	return &http.Client{
-		Transport:     httpsOnly{t},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}, nil
+	entry := &keyedEntry{transport: transport}
+	entry.timer = time.AfterFunc(keyedTransportTTL, func() { k.evict(key, entry) })
+	k.entries[key] = entry
+	if len(k.entries) > maxKeyedTransports {
+		// Evict an arbitrary idle pool; CloseIdleConnections is safe even if
+		// another request is using the transport.
+		for oldKey, old := range k.entries {
+			if oldKey == key {
+				continue
+			}
+			old.timer.Stop()
+			old.transport.CloseIdleConnections()
+			delete(k.entries, oldKey)
+			break
+		}
+	}
+	return transport
+}
+
+func (k *keyedTransport) evict(key string, entry *keyedEntry) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if current, ok := k.entries[key]; ok && current == entry {
+		entry.transport.CloseIdleConnections()
+		delete(k.entries, key)
+	}
+}
+
+func (k *keyedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	key := ""
+	if auth := req.Header.Get("Authorization"); auth != "" {
+		digest := sha256.Sum256([]byte(auth))
+		key = string(digest[:])
+	}
+	return k.transportFor(key).RoundTrip(req)
+}
+
+func (k *keyedTransport) CloseIdleConnections() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	for key, entry := range k.entries {
+		entry.timer.Stop()
+		entry.transport.CloseIdleConnections()
+		delete(k.entries, key)
+	}
 }
 
 var tlsConfig = &tls.Config{MinVersion: tls.VersionTLS12}
@@ -237,6 +324,12 @@ func (t httpsOnly) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, errors.New("upstream transport requires destination HTTPS")
 	}
 	return t.base.RoundTrip(r)
+}
+
+func (t httpsOnly) CloseIdleConnections() {
+	if closer, ok := t.base.(interface{ CloseIdleConnections() }); ok {
+		closer.CloseIdleConnections()
+	}
 }
 
 // ConnectProxy gives the Rust prover the same ShadeNet route as Go while

@@ -41,6 +41,7 @@ type Config struct {
 	HTTPClient       *http.Client  `json:"-"` // remote HTTPS, direct or over Wisp as configured
 	KeyReuseWindow   time.Duration `json:"-"` // fixed, in-memory window; zero disables reuse
 	TorMode          bool          `json:"-"` // HTTPClient must use relay's tor:// transport
+	ShadenetMode     bool          `json:"-"` // scope provider keys/tunnels to one conversation
 	// ExitRPCURL is the user's own Ethereum RPC (--exit-rpc-url): deployment
 	// checks also run through it, and exit transactions are sent through it.
 	ExitRPCURL string `json:"exit_rpc_url,omitempty"`
@@ -409,6 +410,13 @@ func (c *Client) Check(ctx context.Context) error {
 // checks, not by the bridge version.
 const CompanionBridgeVersion = 5
 
+func hasMessages(body json.RawMessage) bool {
+	var request struct {
+		Messages []json.RawMessage `json:"messages"`
+	}
+	return json.Unmarshal(body, &request) == nil && len(request.Messages) > 0
+}
+
 // Complete passes the caller's JSON unchanged over the anonymous HTTP client.
 // Raw SSE bytes remain available to the gateway immediately; no fake streaming
 // or complete-response buffering occurs in either Go or the proof companion.
@@ -436,7 +444,7 @@ func (c *Client) Complete(ctx context.Context, body json.RawMessage) (*http.Resp
 		return nil, err
 	}
 	var identity string
-	if c.config.TorMode {
+	if c.config.TorMode || (c.config.ShadenetMode && hasMessages(body)) {
 		var err error
 		previous := c.conversation.serial
 		identity, err = c.selectConversation(body)
