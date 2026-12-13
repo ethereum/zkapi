@@ -195,6 +195,12 @@ impl From<ClientError> for AuthError {
             ClientError::InvalidSuccessor(reason) => Self::InvalidSuccessor(reason),
             ClientError::LateSuccessor => Self::LateSuccessor,
             ClientError::ExitLockConflict(reason) => Self::ExitLockConflict(reason),
+            // Transport/HTTP/parse failures while reading recovery data are
+            // upstream failures, not wallet corruption. Callers may defer to
+            // the journaled request's idempotent resend.
+            ClientError::ServerError(message) | ClientError::InvalidResponse(message) => {
+                Self::Upstream(message)
+            }
             other => Self::Wallet(other.to_string()),
         }
     }

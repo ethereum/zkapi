@@ -138,7 +138,8 @@ func checkDelegationBody(body json.RawMessage) error {
 }
 
 // prepareDelegation opens this call's isolated Tor stream before a lease is
-// requested. Prompt rewriting, when configured, lives in lunarproxy.
+// requested. Prompt rewriting, when configured, is handled by the front-end
+// proxy.
 func (c *Client) prepareDelegation(ctx context.Context, body json.RawMessage, identity string) (json.RawMessage, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

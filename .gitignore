@@ -38,5 +38,3 @@ models.json
 # ShadeNet client checkout (built in-tree, not part of zkapi)
 /shade-tree-node/
 
-# lunarproxy (top-level wrapper, in development)
-/lunarproxy/

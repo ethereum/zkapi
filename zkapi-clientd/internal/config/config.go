@@ -366,7 +366,7 @@ func readConfig(dir string) (Config, error) {
 		WebSearch   json.RawMessage `json:"web_search"`
 		// LegacyRewriter accepts the removed prompt-rewriter section so old
 		// profiles still load. It is intentionally not stored: the next save
-		// drops it, and rewriting now lives in lunarproxy.
+		// drops it, and rewriting is handled outside the daemon.
 		LegacyRewriter json.RawMessage `json:"rewriter"`
 	}{Config: &c}
 	d := json.NewDecoder(io.LimitReader(f, 1<<20))

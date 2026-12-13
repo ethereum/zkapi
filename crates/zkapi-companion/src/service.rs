@@ -2224,7 +2224,25 @@ impl AuthService {
         // next lease request. The resulting child key stays in memory and is
         // reused for this OA chat until its provider-enforced expiration, an
         // explicit settlement, credit exhaustion, or a key rejection.
-        let _ = self.recover().await?;
+        //
+        // A transient recovery-read failure must not fail the chat: when a
+        // journal exists, `issue_direct_openrouter_lease` resends its exact
+        // signed bytes, which is the authoritative idempotent recovery path.
+        // Real wallet-integrity errors still stop here.
+        match self.recover().await {
+            Ok(_) => {}
+            Err(
+                error @ (AuthError::Upstream(_)
+                | AuthError::LeasePending(_)
+                | AuthError::PendingRequest),
+            ) => {
+                tracing::warn!(
+                    %error,
+                    "recovery read failed; deferring to the saved lease request"
+                );
+            }
+            Err(error) => return Err(error),
+        }
         *lease_slot = Some(
             self.issue_direct_openrouter_lease(session_id.to_string(), request_limit_micro_usd)
                 .await?,
@@ -2519,17 +2537,18 @@ impl AuthService {
         let mut reconciled_lost_key = false;
         let mut refreshed_native_quote = false;
         loop {
+            // Never discover a queued/dead tunnel on the non-idempotent
+            // lease POST. The idempotent preflight waits for a usable
+            // protocol connection first; a failure here means no lease was
+            // sent and, importantly, no journal was written, so it is safe
+            // to retry without recovery.
+            crate::oa_native::ensure_protocol_connection(&self.config).await?;
             let request = self
                 .prepare_direct_lease_request(request_limit_micro_usd)
                 .await?;
             if let Some(limit) = request_limit_micro_usd {
                 self.check_request_budget(&request, limit)?;
             }
-            // Never discover a queued/dead tunnel on the non-idempotent
-            // lease POST. The idempotent preflight waits for a usable
-            // protocol connection first; a failure here means no lease was
-            // sent and is safe to retry.
-            crate::oa_native::ensure_protocol_connection(&self.config).await?;
             let response = zkapi_client::testnet_auth::request(
                 self.config.chain_id,
                 &self.config.protocol_server_url,
@@ -2543,13 +2562,25 @@ impl AuthService {
             .timeout(crate::http_pool::rpc_timeout())
             .send()
             .await
-            .map_err(|error| AuthError::Wallet(error.to_string()))?;
+            .map_err(|error| {
+                // The exact signed request is journaled. A lost reply may
+                // still have been accepted, so this is pending settlement,
+                // not a wallet failure: the daemon's recovery path can
+                // safely resend these identical bytes or retire the lease.
+                AuthError::LeasePending(format!(
+                    "lease request transport failed; saved authorization preserved: {error}"
+                ))
+            })?;
             let response = zkapi_client::testnet_auth::check_response(response)?;
             let status = response.status();
             let body = response
                 .text()
                 .await
-                .map_err(|error| AuthError::Wallet(error.to_string()))?;
+                .map_err(|error| {
+                    AuthError::LeasePending(format!(
+                        "lease response was interrupted; saved authorization preserved: {error}"
+                    ))
+                })?;
             if status.is_success() {
                 return self.parse_direct_openrouter_lease(&request, session_id, &body);
             }
@@ -2749,7 +2780,11 @@ impl AuthService {
                 let body = response
                     .text()
                     .await
-                    .map_err(|error| AuthError::Wallet(error.to_string()))?;
+                    .map_err(|error| {
+                        AuthError::LeasePending(format!(
+                            "recovery lease response was interrupted: {error}"
+                        ))
+                    })?;
                 let lease =
                     self.parse_direct_openrouter_lease(request, "oa-recovery-only".into(), &body)?;
                 if let Some(evidence) = lease.verification.as_ref() {
@@ -3418,14 +3453,22 @@ impl AuthService {
             .timeout(crate::http_pool::rpc_timeout())
             .send()
             .await
-            .map_err(|error| AuthError::Wallet(error.to_string()))?;
+            .map_err(|error| {
+                AuthError::LeasePending(format!(
+                    "lease retirement transport failed; saved authorization preserved: {error}"
+                ))
+            })?;
             let response = zkapi_client::testnet_auth::check_response(response)?;
             let http_status = response.status();
             tracing::debug!(%http_status, "recovery: lease retirement response");
             let body = response
                 .text()
                 .await
-                .map_err(|error| AuthError::Wallet(error.to_string()))?;
+                .map_err(|error| {
+                    AuthError::LeasePending(format!(
+                        "lease retirement response was interrupted: {error}"
+                    ))
+                })?;
             if http_status.is_success() {
                 break serde_json::from_str::<OpenRouterLeaseStatusResponse>(&body)
                     .map_err(|error| AuthError::Serialization(error.to_string()))?;
