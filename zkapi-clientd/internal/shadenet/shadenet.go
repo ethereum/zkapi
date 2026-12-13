@@ -279,7 +279,7 @@ func (k *keyedTransport) transportFor(key string) *http.Transport {
 		DialContext:            k.dial,
 		TLSClientConfig:        tlsConfig,
 		TLSHandshakeTimeout:    20 * time.Second,
-		ResponseHeaderTimeout:  3 * time.Minute,
+		ResponseHeaderTimeout:  5 * time.Minute,
 		DisableCompression:     true,
 		MaxResponseHeaderBytes: 1 << 20,
 		MaxIdleConns:           4,

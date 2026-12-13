@@ -37,7 +37,10 @@ func modelBudget(tier uint64) (uint64, bool) {
 // payloads still fail closed immediately.
 var modelPolicyRetryDelays = []time.Duration{300 * time.Millisecond, 700 * time.Millisecond}
 
-const modelPolicyAttemptTimeout = 25 * time.Second
+// The ShadeNet budget queue may hold a CONNECT for up to two epochs
+// (240s by default). Metadata reads must outlast that wait; otherwise a
+// queued request is cancelled and retried into the back of the queue.
+const modelPolicyAttemptTimeout = 270 * time.Second
 
 func (c *Client) modelPolicyJSON(ctx context.Context, path string, value any) error {
 	deployment, _, err := deployedDeployment(c.config.Network)
