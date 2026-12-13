@@ -367,6 +367,44 @@ impl Wallet {
         Ok(())
     }
 
+    /// Release a state's one-bound restriction after the server has
+    /// atomically attested that the request which fixed it can no longer be
+    /// admitted. Returns whether a bound was released. This is deliberately
+    /// limited to the `discarded_expired_unaccepted` disposition; stale-root
+    /// and clearance-reserved records must keep the bound.
+    pub fn release_expired_unaccepted_bound(&mut self) -> Result<bool, ClientError> {
+        let Some(state) = self.state.as_ref() else {
+            return Ok(false);
+        };
+        if state.bound_at_state == 0 {
+            return Ok(false);
+        }
+        let records = self.archive_at_current_state()?.records;
+        // Every archived request at this state must be server-attested
+        // unaccepted. If any other record exists (for example a stale-root
+        // discard that may still be admitted), the bound stays in force.
+        let released = !records.is_empty()
+            && records
+                .iter()
+                .all(|record| record.disposition == disposition::DISCARDED_EXPIRED_UNACCEPTED)
+            && records.iter().any(|record| {
+                record
+                    .journal
+                    .prepared_request
+                    .as_ref()
+                    .is_some_and(|request| {
+                        request.public_inputs.solvency_bound == state.bound_at_state
+                    })
+            });
+        if !released {
+            return Ok(false);
+        }
+        let mut released_state = state.clone();
+        released_state.bound_at_state = 0;
+        self.persist_state(released_state)?;
+        Ok(true)
+    }
+
     /// Generate and durably journal one zkAPI request at `solvency_bound`
     /// without submitting it. The write order is §6.2's: (1) the state with
     /// `bound_at_state`, (2) the journal; the caller transmits only after
@@ -400,14 +438,19 @@ impl Wallet {
                 available: state.current_balance,
             });
         }
-        // C2: one bound per state.
+        // C2: one bound per state. The exception is a request the server
+        // atomically attested can no longer be admitted (expired or
+        // superseded unaccepted): its archived disposition releases the
+        // state's bound so a different budget can use the same state. A
+        // stale-root or clearance-reserved archive never releases it.
+        self.release_expired_unaccepted_bound()?;
+        let state = self.state.as_ref().ok_or(ClientError::NoActiveNote)?;
         if state.bound_at_state != 0 && state.bound_at_state != solvency_bound {
             return Err(ClientError::BoundFixedAtState {
                 bound: state.bound_at_state,
                 requested: solvency_bound,
             });
         }
-
         let siblings = siblings_array(merkle_siblings)?;
         let current_blinding = parse_scalar(&state.balance_blinding)?;
         let expected_current = balance_commitment(

@@ -371,3 +371,10 @@ func TestAutomaticSettlementDoesNotRepeatUncertainRetirement(t *testing.T) {
 		})
 	}
 }
+
+func TestBoundFixedAtStateIsPendingSettlement(t *testing.T) {
+	err := &Error{Status: http.StatusConflict, Code: "bound_fixed_at_state"}
+	if !isPendingSettlement(err) {
+		t.Fatal("a fixed solvency bound must wait for settlement, not fail as a wallet conflict")
+	}
+}

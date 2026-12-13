@@ -36,6 +36,8 @@ func accessPreparationError(ctx context.Context, err error) error {
 		message = "The wallet companion could not verify the access key against the OA key source; nothing was charged. Check that the verifier is reachable and retry."
 	case "wallet_error":
 		message = "The wallet companion hit an internal wallet error while preparing access. Preserve the wallet state and retry."
+	case "bound_fixed_at_state":
+		message = "The wallet is waiting for an earlier request at this note state to settle before it can prepare access with a different budget. Wait for settlement and retry."
 	case "deposit_pending":
 		message = "A deposit is still pending confirmation; access cannot be prepared until it settles. Wait and retry."
 	case "invalid_input":

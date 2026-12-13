@@ -34,15 +34,16 @@ const (
 // repository's zkapi-walletd (crates/zkapi-companion); a daemon that does not
 // speak the bridge protocol or authenticate is rejected.
 type Config struct {
-	TorEndpoint      string        `json:"-"`
-	ClientURL        string        `json:"client_url"`
-	BridgeToken      string        `json:"bridge_token"`
-	Network          string        `json:"network"` // empty means mainnet; Sepolia is explicit
-	InferenceBaseURL string        `json:"inference_base_url"`
-	HTTPClient       *http.Client  `json:"-"` // remote HTTPS, direct or over Wisp as configured
-	KeyReuseWindow   time.Duration `json:"-"` // fixed, in-memory window; zero disables reuse
-	TorMode          bool          `json:"-"` // HTTPClient must use relay's tor:// transport
-	ShadenetMode     bool          `json:"-"` // scope provider keys/tunnels to one conversation
+	TorEndpoint        string        `json:"-"`
+	ClientURL          string        `json:"client_url"`
+	BridgeToken        string        `json:"bridge_token"`
+	Network            string        `json:"network"` // empty means mainnet; Sepolia is explicit
+	InferenceBaseURL   string        `json:"inference_base_url"`
+	HTTPClient         *http.Client  `json:"-"` // remote HTTPS, direct or over Wisp as configured
+	MetadataHTTPClient *http.Client  `json:"-"` // policy/catalog; nil uses HTTPClient
+	KeyReuseWindow     time.Duration `json:"-"` // fixed, in-memory window; zero disables reuse
+	TorMode            bool          `json:"-"` // HTTPClient must use relay's tor:// transport
+	ShadenetMode       bool          `json:"-"` // scope provider keys/tunnels to one conversation
 	// ExitRPCURL is the user's own Ethereum RPC (--exit-rpc-url): deployment
 	// checks also run through it, and exit transactions are sent through it.
 	ExitRPCURL string `json:"exit_rpc_url,omitempty"`
@@ -67,6 +68,7 @@ type Client struct {
 	config         Config
 	local          *http.Client
 	inference      *http.Client
+	metadata       *http.Client
 	// Package tests point these pins at local servers; production leaves
 	// them nil and always uses the packaged deployment manifest.
 	endpoints    *chainEndpoints
@@ -248,7 +250,7 @@ func New(config Config) (*Client, error) {
 	inference := *config.HTTPClient
 	inference.CheckRedirect = noRedirect
 	inference.Jar = nil
-	local := &http.Client{Transport: &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext}, CheckRedirect: noRedirect, Timeout: 4 * time.Minute}
+	local := &http.Client{Transport: &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext}, CheckRedirect: noRedirect, Timeout: 10 * time.Minute}
 	return &Client{config: config, local: local, inference: &inference, usedLeases: make(map[[32]byte]uint64), requestSlot: make(chan struct{}, 1), settlementPoll: 5 * time.Second, settlementWake: make(chan struct{}, 1), now: time.Now}, nil
 }
 
@@ -418,10 +420,48 @@ func hasMessages(body json.RawMessage) bool {
 	return json.Unmarshal(body, &request) == nil && len(request.Messages) > 0
 }
 
-// Complete passes the caller's JSON unchanged over the anonymous HTTP client.
-// Raw SSE bytes remain available to the gateway immediately; no fake streaming
-// or complete-response buffering occurs in either Go or the proof companion.
+// defaultCompletionTokens bounds a request that omits max_tokens. Without
+// it, OpenRouter prices the model's whole output window (65,536 tokens for
+// gpt-6.2-astra-pro) against the leased key and rejects the request with 402
+// when the key's per-request budget is smaller. 8,192 tokens leaves ample
+// room for normal answers while staying inside the issued budget.
+const defaultCompletionTokens = 8192
+
+func capDefaultCompletionTokens(body json.RawMessage) json.RawMessage {
+	var object map[string]json.RawMessage
+	if json.Unmarshal(body, &object) != nil {
+		return body
+	}
+	if _, ok := object["messages"]; !ok {
+		return body
+	}
+	if raw, ok := object["max_tokens"]; ok && string(raw) != "null" {
+		return body
+	}
+	if raw, ok := object["max_completion_tokens"]; ok && string(raw) != "null" {
+		return body
+	}
+	object["max_tokens"] = json.RawMessage(fmt.Sprintf("%d", defaultCompletionTokens))
+	capped, err := json.Marshal(object)
+	if err != nil {
+		return body
+	}
+	return capped
+}
+
+// Complete passes the caller's JSON over the anonymous HTTP client, adding
+// only a default output cap when the caller did not choose one. Raw SSE bytes
+// remain available to the gateway immediately; no fake streaming or
+// complete-response buffering occurs in either Go or the proof companion.
+func (c *Client) metadataClient() *http.Client {
+	if c.metadata != nil {
+		return c.metadata
+	}
+	return c.inference
+}
+
 func (c *Client) Complete(ctx context.Context, body json.RawMessage) (*http.Response, error) {
+	body = capDefaultCompletionTokens(body)
 	// Keep one owner through the entire provider response, not just through
 	// obtaining its headers. A queued caller must never spend a lease after
 	// cancellation, including when cancellation races with an available slot.
@@ -510,6 +550,7 @@ func (c *Client) Complete(ctx context.Context, body json.RawMessage) (*http.Resp
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		c.cachedLease = nil
+		diagnoseProviderRejection(ctx, response)
 	}
 	// Only a successfully drained response retains its bounded key. An early
 	// close, body error, or cancellation can leave provider usage ambiguous.
@@ -561,6 +602,9 @@ func (c *Client) completeWithTicket(ctx context.Context, body json.RawMessage, i
 	response.Header.Set("X-OA-Verification-Status", ticket.VerificationStatus)
 	if ticket.VerificationStatus == "verifier-unavailable" {
 		response.Header.Set("X-OA-Verification-Detail", ticket.VerificationDetail)
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		diagnoseProviderRejection(ctx, response)
 	}
 	response.Body = holdResponseSlotResult(ctx, response.Body, func(complete bool) {
 		activity.Report(ctx, activity.Event{Kind: activity.KeyReleased, Key: ticket.serial,
@@ -670,11 +714,17 @@ func (c *Client) waitForLease(ctx context.Context, body json.RawMessage, reuse b
 func isPendingSettlement(err error) bool {
 	var pending *Error
 	return errors.As(err, &pending) && pending.Status == http.StatusConflict &&
-		(pending.Code == "lease_pending" || pending.Code == "pending_settlement")
+		(pending.Code == "lease_pending" || pending.Code == "pending_settlement" ||
+			// The note state is bound by an earlier request's solvency
+			// bound. A different-budget request must wait for that request
+			// to settle; it is not a permanent wallet conflict.
+			pending.Code == "bound_fixed_at_state")
 }
 
 func (c *Client) retireLease(ctx context.Context) error {
+	started := time.Now()
 	raw, err := c.request(ctx, http.MethodPost, "/wallet/settle", nil)
+	activity.Diagnostic(ctx, "retire lease RPC finished elapsed=%s err=%v ctx=%v", time.Since(started).Round(time.Millisecond), err, ctx.Err())
 	if err != nil {
 		// This endpoint's pending_request means retirement/recovery has not
 		// yet installed a final wallet state. It is safe to resume polling;
@@ -808,4 +858,26 @@ func (c *Client) WalletStatus(ctx context.Context) (json.RawMessage, error) {
 		return nil, err
 	}
 	return c.request(ctx, http.MethodGet, "/wallet/status", nil)
+}
+
+// diagnoseProviderRejection records a bounded provider error body in verbose
+// diagnostics only, then restores it for the caller. Provider errors are not
+// retried automatically; the body explains whether the model/account needs
+// attention.
+func diagnoseProviderRejection(ctx context.Context, response *http.Response) {
+	if activity.DiagnosticLevel(ctx) != activity.Verbose || response == nil || response.Body == nil {
+		return
+	}
+	data, err := io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	response.Body = io.NopCloser(bytes.NewReader(data))
+	if err != nil {
+		activity.Diagnostic(ctx, "inference provider rejected request: status=%d (body unreadable)", response.StatusCode)
+		return
+	}
+	logged := data
+	if len(logged) > 4096 {
+		logged = logged[:4096]
+	}
+	activity.Diagnostic(ctx, "inference provider rejected request: status=%d body=%q", response.StatusCode, logged)
 }

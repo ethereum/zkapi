@@ -1316,14 +1316,14 @@ func (c *Client) CheckGaslessDeployment(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := verifyGaslessCode(ctx, c.inference, endpoints.RPC, deployment); err != nil {
+	if err := verifyGaslessCode(ctx, c.metadataClient(), endpoints.RPC, deployment); err != nil {
 		return err
 	}
 	if c.config.ExitRPCURL != "" {
 		if err := ValidateExitRPCURL(c.config.ExitRPCURL); err != nil {
 			return err
 		}
-		if err := verifyGaslessCode(ctx, c.inference, c.config.ExitRPCURL, deployment); err != nil {
+		if err := verifyGaslessCode(ctx, c.metadataClient(), c.config.ExitRPCURL, deployment); err != nil {
 			return err
 		}
 	}

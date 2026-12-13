@@ -81,7 +81,7 @@ func (c *Client) fetchModelPolicy(ctx context.Context, url string) (raw []byte, 
 	// This is public policy, fetched through the same cookie-free transport as
 	// inference. Neither the selected model nor any credential is transmitted.
 	req.Header.Set("Accept", "application/json")
-	res, err := c.inference.Do(req)
+	res, err := c.metadataClient().Do(req)
 	if err != nil {
 		return nil, true
 	}
@@ -223,7 +223,7 @@ func (c *Client) fetchPublicModelIDs(ctx context.Context) (map[string]bool, bool
 		return unavailable()
 	}
 	req.Header.Set("Accept", "application/json")
-	res, err := c.inference.Do(req)
+	res, err := c.metadataClient().Do(req)
 	if err != nil {
 		return nil, true, &Error{http.StatusBadGateway, "models_unavailable"}
 	}

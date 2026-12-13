@@ -266,14 +266,14 @@ func (c *Client) CheckDeployment(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := verifyDeploymentCode(ctx, c.inference, endpoints.RPC, deployment); err != nil {
+	if err := verifyDeploymentCode(ctx, c.metadataClient(), endpoints.RPC, deployment); err != nil {
 		return err
 	}
 	if c.config.ExitRPCURL != "" {
 		if err := ValidateExitRPCURL(c.config.ExitRPCURL); err != nil {
 			return err
 		}
-		if err := verifyDeploymentCode(ctx, c.inference, c.config.ExitRPCURL, deployment); err != nil {
+		if err := verifyDeploymentCode(ctx, c.metadataClient(), c.config.ExitRPCURL, deployment); err != nil {
 			return err
 		}
 	}

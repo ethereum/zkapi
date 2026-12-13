@@ -182,10 +182,11 @@ fn rpc_candidates(config: &AuthConfig) -> Vec<String> {
 }
 
 async fn rpc_once(url: &str, method: &str, params: &Value) -> Result<Value, AuthError> {
+    let client = crate::http_pool::rpc()?;
     let body = json_response(
-        crate::http_pool::public()?
+        client
             .post(url)
-            .timeout(std::time::Duration::from_secs(20))
+            .timeout(crate::http_pool::rpc_timeout())
             .json(&json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}))
             .send()
             .await
@@ -201,27 +202,57 @@ async fn rpc_once(url: &str, method: &str, params: &Value) -> Result<Value, Auth
 /// Bounded retry with endpoint rotation. Three attempts, rotating through
 /// the candidate URLs and a short backoff; a stalled leg through a
 /// congested privacy tunnel usually succeeds on a fresh connection.
-async fn rpc(config: &AuthConfig, method: &str, params: Value) -> Result<Value, AuthError> {
+pub(crate) async fn rpc(config: &AuthConfig, method: &str, params: Value) -> Result<Value, AuthError> {
     let candidates = rpc_candidates(config);
     if candidates.is_empty() {
         return Err(invalid());
     }
+    // Bound the whole failover sweep. A long list of unreachable fallback
+    // endpoints must not multiply into an hour-long recovery attempt; the
+    // caller retries the idempotent read on its next pass.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
     let mut last_error = invalid();
-    for attempt in 0..3usize {
+    'attempts: for attempt in 0..3usize {
         for (index, url) in candidates.iter().enumerate() {
-            match rpc_once(url, method, &params).await {
-                Ok(value) => return Ok(value),
-                Err(error) => {
+            tracing::debug!(method, index, attempt, "billing rpc: trying endpoint");
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                break 'attempts;
+            }
+            // A black-holed endpoint must not consume the whole sweep;
+            // every fallback gets a chance within the global budget.
+            let per_candidate = crate::http_pool::rpc_timeout()
+                .min(std::time::Duration::from_secs(45))
+                .min(remaining);
+            match tokio::time::timeout(per_candidate, rpc_once(url, method, &params)).await {
+                Ok(Ok(value)) => {
+                    tracing::debug!(method, index, attempt, "billing rpc: endpoint succeeded");
+                    return Ok(value);
+                }
+                Ok(Err(error)) => {
+                    tracing::debug!(method, index, attempt, %error, "billing rpc: endpoint error");
                     last_error = error;
                     tracing::warn!(
                         "billing rpc: {method} failed on endpoint {index} (attempt {})",
                         attempt + 1
                     );
                 }
+                Err(_) => {
+                    tracing::debug!(method, index, attempt, "billing rpc: endpoint timed out");
+                    last_error = invalid();
+                    tracing::warn!(
+                        "billing rpc: {method} timed out on endpoint {index} (attempt {})",
+                        attempt + 1
+                    );
+                }
             }
         }
         if attempt < 2 {
-            tokio::time::sleep(std::time::Duration::from_millis(500 * (attempt as u64 + 1)))
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(500 * (attempt as u64 + 1)).min(remaining))
                 .await;
         }
     }
@@ -257,7 +288,100 @@ fn block_identity(block: &Value) -> Result<(&str, &str), AuthError> {
     }
     Ok((number, hash))
 }
+fn quote_cache_key(config: &AuthConfig) -> String {
+    format!(
+        "{}|{}|{}",
+        config.chain_id, config.protocol_server_url, config.native_price_feed_address
+    )
+}
+
+#[cfg(not(test))]
+static QUOTE_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<(String, Quote)>>> =
+    std::sync::OnceLock::new();
+
+#[cfg(not(test))]
+fn cached_quote(key: &str) -> Option<Quote> {
+    let now = crate::service::now_seconds();
+    let cache = QUOTE_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    let guard = cache.lock().unwrap_or_else(|error| error.into_inner());
+    match guard.as_ref() {
+        Some((cached_key, quote))
+            if cached_key == key && quote.expires_at > now.saturating_add(15) =>
+        {
+            Some(quote.clone())
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+fn cached_quote(_key: &str) -> Option<Quote> {
+    None
+}
+
+#[cfg(not(test))]
+fn store_quote(key: String, quote: &Quote) {
+    let cache = QUOTE_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    *cache.lock().unwrap_or_else(|error| error.into_inner()) = Some((key, quote.clone()));
+}
+
+#[cfg(test)]
+fn store_quote(_key: String, _quote: &Quote) {}
+
+/// Establish and validate the protocol-server connection before a
+/// non-idempotent lease POST. A CONNECT can wait in ShadeNet's budget queue
+/// for minutes; retrying that wait is safe here because no lease has been
+/// sent. Once this returns, the POST reuses the validated HTTP/2 connection
+/// instead of discovering a dead or queued tunnel on the non-idempotent leg.
+pub(crate) async fn ensure_protocol_connection(config: &AuthConfig) -> Result<(), AuthError> {
+    let target = format!("{}/", config.protocol_server_url.trim_end_matches('/'));
+    for attempt in 0..4 {
+        let request = zkapi_client::testnet_auth::request(
+            config.chain_id,
+            &config.protocol_server_url,
+            reqwest::Method::HEAD,
+            target.clone(),
+        )?;
+        match request
+            .timeout(crate::http_pool::rpc_timeout())
+            .send()
+            .await
+        {
+            Ok(response) => {
+                let _ = response.bytes().await;
+                return Ok(());
+            }
+            Err(error) => {
+                tracing::warn!(
+                    attempt = attempt + 1,
+                    %error,
+                    "protocol connection preflight failed; retrying"
+                );
+                if attempt < 3 {
+                    tokio::time::sleep(std::time::Duration::from_millis(
+                        500 * (attempt as u64 + 1),
+                    ))
+                    .await;
+                }
+            }
+        }
+    }
+    Err(AuthError::Upstream(
+        "protocol server connection unavailable before lease issuance".into(),
+    ))
+}
+
 pub(crate) async fn verified_quote(config: &AuthConfig) -> Result<Quote, AuthError> {
+    let key = quote_cache_key(config);
+    if let Some(quote) = cached_quote(&key) {
+        return Ok(quote);
+    }
+    let quote = verified_quote_uncached(config).await?;
+    store_quote(key, &quote);
+    Ok(quote)
+}
+
+async fn verified_quote_uncached(config: &AuthConfig) -> Result<Quote, AuthError> {
     // Leg-by-leg diagnostics: every failure below collapses to the same
     // invalid() so a caller cannot probe the oracle; the trace exists only
     // locally and carries no secret material (URLs, status codes, and the
@@ -286,7 +410,7 @@ pub(crate) async fn verified_quote(config: &AuthConfig) -> Result<Quote, AuthErr
                 config.protocol_server_url.trim_end_matches('/')
             ),
         )?
-        .timeout(std::time::Duration::from_secs(20))
+        .timeout(crate::http_pool::rpc_timeout())
         .send()
         .await
         {
@@ -306,7 +430,19 @@ pub(crate) async fn verified_quote(config: &AuthConfig) -> Result<Quote, AuthErr
             return Err(failed("oracle-auth"));
         }
         if !status.is_success() {
-            tracing::warn!("billing quote: oracle HTTP {status} (attempt {})", attempt + 1);
+            let body = response
+                .text()
+                .await
+                .unwrap_or_default()
+                .chars()
+                .take(1024)
+                .collect::<String>();
+            tracing::warn!(
+                %status,
+                attempt = attempt + 1,
+                "billing quote: oracle HTTP"
+            );
+            tracing::debug!(%status, body = %body, attempt = attempt + 1, "billing quote: oracle error body");
             if attempt + 1 < ORACLE_ATTEMPTS {
                 tokio::time::sleep(std::time::Duration::from_millis(1500 * (attempt as u64 + 1))).await;
                 continue;

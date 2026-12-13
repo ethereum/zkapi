@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -398,5 +399,50 @@ func TestProxyAuthorizationShape(t *testing.T) {
 	// proxies cannot be confused.
 	if strings.Contains(got, "oa:") {
 		t.Fatal("inner credential reuses the companion's userinfo")
+	}
+}
+
+func TestConnectRetriesTransientProxyFailure(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	var attempts int32
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				buffered := bufio.NewReader(c)
+				_, _ = buffered.ReadString('\n')
+				for {
+					line, err := buffered.ReadString('\n')
+					if err != nil || line == "\r\n" {
+						break
+					}
+				}
+				if atomic.AddInt32(&attempts, 1) == 1 {
+					_, _ = c.Write([]byte("HTTP/1.1 502 Bad Gateway\r\nX-ShadeNet-Error: transport\r\n\r\n"))
+					return
+				}
+				_, _ = c.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
+			}(conn)
+		}
+	}()
+	dial, err := Dial("shadenet://"+listener.Addr().String(), "sekret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := dial(context.Background(), "tcp", "example.com:443")
+	if err != nil {
+		t.Fatalf("transient 502 was not retried: %v", err)
+	}
+	conn.Close()
+	if got := atomic.LoadInt32(&attempts); got != 2 {
+		t.Fatalf("attempts = %d, want 2", got)
 	}
 }

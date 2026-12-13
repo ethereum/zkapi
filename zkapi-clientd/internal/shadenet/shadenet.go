@@ -99,9 +99,47 @@ func Dial(relayURL, token string) (func(context.Context, string, string) (net.Co
 	}
 	authorization := proxyAuthorization(token)
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
-		return connect(ctx, proxy, authorization, address)
+		const attempts = 3
+		delay := 500 * time.Millisecond
+		var last error
+		for attempt := 0; attempt < attempts; attempt++ {
+			started := time.Now()
+			conn, err := connect(ctx, proxy, authorization, address)
+			if err == nil {
+				return conn, nil
+			}
+			last = err
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			var retryable retryableConnectError
+			// A long wait was the proxy's budget queue, not a transient
+			// refusal; re-queueing would only put the request at the back.
+			if !errors.As(err, &retryable) || time.Since(started) > 45*time.Second || attempt == attempts-1 {
+				return nil, err
+			}
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				if !timer.Stop() {
+					<-timer.C
+				}
+				return nil, ctx.Err()
+			case <-timer.C:
+			}
+			delay *= 2
+		}
+		return nil, last
 	}, nil
 }
+
+// retryableConnectError marks a failed CONNECT that may succeed on another
+// attempt (a different gateway/circuit, or a transient proxy/RPC failure).
+// Authentication and destination-policy refusals are not retryable.
+type retryableConnectError struct{ err error }
+
+func (e retryableConnectError) Error() string { return e.err.Error() }
+func (e retryableConnectError) Unwrap() error { return e.err }
 
 // connect performs the CONNECT handshake and returns the established tunnel.
 func connect(ctx context.Context, proxy, authorization, address string) (net.Conn, error) {
@@ -113,7 +151,7 @@ func connect(ctx context.Context, proxy, authorization, address string) (net.Con
 	dialer.Timeout = 20 * time.Second
 	conn, err := dialer.DialContext(ctx, "tcp", proxy)
 	if err != nil {
-		return nil, fmt.Errorf("ShadeNet proxy unavailable: %w", err)
+		return nil, retryableConnectError{fmt.Errorf("ShadeNet proxy unavailable: %w", err)}
 	}
 	deadline := time.Now().Add(connectTimeout)
 	if dl, ok := ctx.Deadline(); ok && dl.Before(deadline) {
@@ -123,7 +161,7 @@ func connect(ctx context.Context, proxy, authorization, address string) (net.Con
 	request := "CONNECT " + address + " HTTP/1.1\r\nHost: " + address + "\r\nProxy-Authorization: " + authorization + "\r\n\r\n"
 	if _, err := conn.Write([]byte(request)); err != nil {
 		conn.Close()
-		return nil, fmt.Errorf("ShadeNet CONNECT failed: %w", err)
+		return nil, retryableConnectError{fmt.Errorf("ShadeNet CONNECT failed: %w", err)}
 	}
 	buffered := bufio.NewReader(conn)
 	line, err := readHead(buffered)
@@ -132,12 +170,16 @@ func connect(ctx context.Context, proxy, authorization, address string) (net.Con
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, errors.New("ShadeNet proxy CONNECT response failed (destination details withheld)")
+		return nil, retryableConnectError{errors.New("ShadeNet proxy CONNECT response failed (destination details withheld)")}
 	}
 	status, ok := parseStatusLine(line)
 	if !ok || status < 200 || status > 299 {
 		conn.Close()
-		return nil, fmt.Errorf("ShadeNet proxy refused the tunnel%s", responseCause(line, buffered))
+		err := fmt.Errorf("ShadeNet proxy refused the tunnel%s", responseCause(line, buffered))
+		if status >= 500 {
+			return nil, retryableConnectError{err}
+		}
+		return nil, err
 	}
 	// The tunnel is established: clear the handshake deadline and hand the
 	// caller any bytes that arrived behind the response head.
@@ -212,12 +254,24 @@ func responseCause(line string, buffered *bufio.Reader) string {
 // conversations therefore do not share a tunnel, while sequential requests in
 // one conversation avoid a fresh proof-gated CONNECT each time.
 func NewClient(relayURL, token string) (*http.Client, error) {
+	return newClient(relayURL, token, keyedIdleTimeout)
+}
+
+// NewMetadataClient is the policy/catalog transport. Metadata reads happen
+// in bursts before a lease, so their connections are released quickly to
+// free ShadeNet session streams for the verifier and inference legs. The
+// inference transport keeps the longer conversation idle window.
+func NewMetadataClient(relayURL, token string) (*http.Client, error) {
+	return newClient(relayURL, token, 5*time.Second)
+}
+
+func newClient(relayURL, token string, idle time.Duration) (*http.Client, error) {
 	dialContext, err := Dial(relayURL, token)
 	if err != nil {
 		return nil, err
 	}
 	return &http.Client{
-		Transport:     httpsOnly{newKeyedTransport(dialContext)},
+		Transport:     httpsOnly{newKeyedTransportWithIdle(dialContext, idle)},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}, nil
 }
@@ -247,6 +301,7 @@ func conversationFrom(ctx context.Context) string {
 // pool per provider credential (or one public pool).
 type keyedTransport struct {
 	dial func(context.Context, string, string) (net.Conn, error)
+	idle time.Duration
 
 	mu      sync.Mutex
 	entries map[string]*keyedEntry
@@ -264,7 +319,11 @@ const (
 )
 
 func newKeyedTransport(dial func(context.Context, string, string) (net.Conn, error)) *keyedTransport {
-	return &keyedTransport{dial: dial, entries: make(map[string]*keyedEntry)}
+	return newKeyedTransportWithIdle(dial, keyedIdleTimeout)
+}
+
+func newKeyedTransportWithIdle(dial func(context.Context, string, string) (net.Conn, error), idle time.Duration) *keyedTransport {
+	return &keyedTransport{dial: dial, idle: idle, entries: make(map[string]*keyedEntry)}
 }
 
 func (k *keyedTransport) transportFor(key string) *http.Transport {
@@ -275,9 +334,14 @@ func (k *keyedTransport) transportFor(key string) *http.Transport {
 		return entry.transport
 	}
 	transport := &http.Transport{
-		Proxy:                  nil,
-		DialContext:            k.dial,
-		TLSClientConfig:        tlsConfig,
+		Proxy:           nil,
+		DialContext:     k.dial,
+		TLSClientConfig: tlsConfig,
+		// A custom dialer/TLS config disables Go's automatic HTTP/2
+		// setup. Force it so concurrent policy/catalog/inference requests
+		// to one origin share a single CONNECT tunnel instead of opening
+		// one per request.
+		ForceAttemptHTTP2:      true,
 		TLSHandshakeTimeout:    20 * time.Second,
 		ResponseHeaderTimeout:  5 * time.Minute,
 		DisableCompression:     true,
@@ -285,7 +349,7 @@ func (k *keyedTransport) transportFor(key string) *http.Transport {
 		MaxIdleConns:           4,
 		MaxIdleConnsPerHost:    1,
 		MaxConnsPerHost:        4,
-		IdleConnTimeout:        keyedIdleTimeout,
+		IdleConnTimeout:        k.idle,
 	}
 	entry := &keyedEntry{transport: transport}
 	entry.timer = time.AfterFunc(keyedTransportTTL, func() { k.evict(key, entry) })

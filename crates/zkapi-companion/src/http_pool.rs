@@ -18,13 +18,15 @@ fn build(timeout: Duration) -> Result<reqwest::Client, AuthError> {
         .timeout(timeout)
         .connect_timeout(timeout)
         .redirect(reqwest::redirect::Policy::none())
-        .pool_idle_timeout(Duration::from_secs(45))
-        .pool_max_idle_per_host(4)
+        // Reuse one HTTP/2 connection per origin across the quote/path
+        // phases; the daemon's metadata transport releases its own stream
+        // quickly, leaving room for verifier and inference.
+        .pool_idle_timeout(Duration::from_secs(55))
+        .pool_max_idle_per_host(1)
         .build()
         .map_err(|_| AuthError::Wallet("cannot initialize private transport".into()))
 }
 
-static PUBLIC_HTTP: OnceLock<reqwest::Client> = OnceLock::new();
 static RPC_HTTP: OnceLock<reqwest::Client> = OnceLock::new();
 
 fn shared(slot: &OnceLock<reqwest::Client>, timeout: Duration) -> Result<reqwest::Client, AuthError> {
@@ -35,13 +37,22 @@ fn shared(slot: &OnceLock<reqwest::Client>, timeout: Duration) -> Result<reqwest
     Ok(slot.get_or_init(|| built).clone())
 }
 
-/// Shared client for public protocol/oracle/verifier calls. Per-request
-/// timeouts still apply at the call site.
-pub(crate) fn public() -> Result<reqwest::Client, AuthError> {
-    shared(&PUBLIC_HTTP, Duration::from_secs(180))
+/// Timeout for idempotent RPC/indexer/quote reads. Through a local privacy
+/// proxy the CONNECT can wait in the shadenet budget queue for up to 240s, so
+/// a 20s timeout would abort a healthy queued request and retry into the back
+/// of the queue. Direct connections keep the tight failure budget.
+pub(crate) fn rpc_timeout() -> Duration {
+    let proxied = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()));
+    if proxied {
+        Duration::from_secs(270)
+    } else {
+        Duration::from_secs(CALL_TIMEOUT_SECONDS)
+    }
 }
 
 /// Shared client for JSON-RPC reads, matching Rpc::new's timeout.
 pub(crate) fn rpc() -> Result<reqwest::Client, AuthError> {
-    shared(&RPC_HTTP, Duration::from_secs(CALL_TIMEOUT_SECONDS))
+    shared(&RPC_HTTP, rpc_timeout())
 }
