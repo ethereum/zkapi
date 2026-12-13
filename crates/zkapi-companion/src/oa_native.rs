@@ -183,7 +183,7 @@ fn rpc_candidates(config: &AuthConfig) -> Vec<String> {
 
 async fn rpc_once(url: &str, method: &str, params: &Value) -> Result<Value, AuthError> {
     let body = json_response(
-        crate::service::fresh_private_http()?
+        crate::http_pool::public()?
             .post(url)
             .timeout(std::time::Duration::from_secs(20))
             .json(&json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}))

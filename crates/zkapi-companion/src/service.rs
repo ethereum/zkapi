@@ -2732,8 +2732,9 @@ impl AuthService {
         if api_key.is_empty() || expires_at <= now_seconds() {
             return Err(AuthError::KeyVerification("key is empty or expired".into()));
         }
-        // Each attempt has fresh TLS state. Use a bounded verifier timeout;
-        // transport failure is availability evidence, never successful verification.
+        // Each attempt has fresh TLS state: the verifier sees a provider key,
+        // so its connection must not link leases. Use a bounded timeout;
+        // transport failure is availability evidence, never verification.
         let response = fresh_private_http()?
             .post(format!("{expected_verifier}/submit_key"))
             .timeout(Duration::from_secs(5))
@@ -3638,7 +3639,7 @@ impl AuthService {
                 "deployment does not advertise an RPC URL for withdrawal confirmation".to_string(),
             )
         })?;
-        let response = fresh_private_http()?
+        let response = crate::http_pool::public()?
             .post(rpc_url)
             .json(&serde_json::json!({
                 "jsonrpc": "2.0",
