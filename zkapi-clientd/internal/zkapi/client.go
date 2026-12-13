@@ -33,14 +33,14 @@ const (
 // repository's zkapi-walletd (crates/zkapi-companion); a daemon that does not
 // speak the bridge protocol or authenticate is rejected.
 type Config struct {
-	TorEndpoint      string          `json:"-"`
-	ClientURL        string          `json:"client_url"`
-	BridgeToken      string          `json:"bridge_token"`
-	Network          string          `json:"network"` // empty means mainnet; Sepolia is explicit
-	InferenceBaseURL string          `json:"inference_base_url"`
-	HTTPClient       *http.Client    `json:"-"` // remote HTTPS, direct or over Wisp as configured
-	KeyReuseWindow   time.Duration   `json:"-"` // fixed, in-memory window; zero disables reuse
-	TorMode          bool            `json:"-"` // HTTPClient must use relay's tor:// transport
+	TorEndpoint      string        `json:"-"`
+	ClientURL        string        `json:"client_url"`
+	BridgeToken      string        `json:"bridge_token"`
+	Network          string        `json:"network"` // empty means mainnet; Sepolia is explicit
+	InferenceBaseURL string        `json:"inference_base_url"`
+	HTTPClient       *http.Client  `json:"-"` // remote HTTPS, direct or over Wisp as configured
+	KeyReuseWindow   time.Duration `json:"-"` // fixed, in-memory window; zero disables reuse
+	TorMode          bool          `json:"-"` // HTTPClient must use relay's tor:// transport
 	// ExitRPCURL is the user's own Ethereum RPC (--exit-rpc-url): deployment
 	// checks also run through it, and exit transactions are sent through it.
 	ExitRPCURL string `json:"exit_rpc_url,omitempty"`
@@ -52,19 +52,19 @@ type Config struct {
 }
 
 type Client struct {
-	leaseMu           sync.Mutex
-	usedLeases        map[[32]byte]uint64
-	requestSlot       chan struct{}
-	settlementPoll    time.Duration
-	settlementWake    chan struct{}
-	leaseGroup        *leaseGroup // accessed only while owning requestSlot
-	now               func() time.Time
-	cachedLease       *reusableLease // accessed only while owning requestSlot
-	conversation      conversation   // accessed only while owning requestSlot
-	keySerial         uint64         // process-local display number; contains no key material
-	config            Config
-	local             *http.Client
-	inference         *http.Client
+	leaseMu        sync.Mutex
+	usedLeases     map[[32]byte]uint64
+	requestSlot    chan struct{}
+	settlementPoll time.Duration
+	settlementWake chan struct{}
+	leaseGroup     *leaseGroup // accessed only while owning requestSlot
+	now            func() time.Time
+	cachedLease    *reusableLease // accessed only while owning requestSlot
+	conversation   conversation   // accessed only while owning requestSlot
+	keySerial      uint64         // process-local display number; contains no key material
+	config         Config
+	local          *http.Client
+	inference      *http.Client
 	// Package tests point these pins at local servers; production leaves
 	// them nil and always uses the packaged deployment manifest.
 	endpoints    *chainEndpoints

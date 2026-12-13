@@ -299,4 +299,3 @@ func listenOrSkip(t *testing.T) {
 	}
 	listener.Close()
 }
-

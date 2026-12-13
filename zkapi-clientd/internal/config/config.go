@@ -79,7 +79,7 @@ type ZKAPI struct {
 }
 
 type Config struct {
-	Cover    cover.Config    `json:"cover,omitzero"`
+	Cover cover.Config `json:"cover,omitzero"`
 	// ManagementToken is a separate owner-only credential. It must never be
 	// published with config.json or shared with inference API clients.
 	ManagementToken       string `json:"-"`
