@@ -22,7 +22,7 @@ diagnostic mode reports failures only, without claiming circuit/exit verificatio
 
 Bare `config` prints only pretty JSON with credentials/secret URL components
 redacted. It has no wallet or network side effects. All saved options, including
-vault/model/rewriter/cover, are under `config`; see [settings reference](CONFIGURATION.md).
+vault/model/cover, are under `config`; see [settings reference](CONFIGURATION.md).
 The top-level `set-*` commands are removed.
 
 Explicit `config --setup` creates the private configuration directory and defaults to

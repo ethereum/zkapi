@@ -8,8 +8,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
-	"reflect"
 	"strings"
 	"sync"
 	"syscall"
@@ -17,7 +15,6 @@ import (
 	"time"
 
 	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/relay"
-	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/rewriter"
 )
 
 const delegationTestBase = "https://inference.test/v1"
@@ -303,46 +300,3 @@ func listenOrSkip(t *testing.T) {
 	listener.Close()
 }
 
-func TestDelegationRewritesWithAFreshTranscriptOnly(t *testing.T) {
-	listenOrSkip(t)
-	var mu sync.Mutex
-	var seen []string
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		data, _ := io.ReadAll(r.Body)
-		mu.Lock()
-		seen = append(seen, string(data))
-		mu.Unlock()
-		io.WriteString(w, `{"choices":[{"finish_reason":"stop","message":{"content":"{\"texts\":[\"normalized\"]}"}}]}`)
-	}))
-	defer s.Close()
-	f := &delegationFixture{}
-	c := newDelegationClient(t, f)
-	c.config.Rewriter = rewriter.Config{URL: s.URL, Model: "m"}
-	chat := `{"model":"example/model","messages":[{"role":"user","content":"CHAT_TEXT"}]}`
-	// Chat's own rewrite-time Tor preparation dials a real SOCKS listener;
-	// run that request without Tor so only delegation uses the fake.
-	c.config.TorMode = false
-	drainReuseResponse(t, c, context.Background(), json.RawMessage(chat))
-	c.config.TorMode = true
-	before := c.rewriteTranscript
-	drainDelegation(t, c, delegationTestBody)
-	drainDelegation(t, c, delegationTestBody)
-	if reflect.DeepEqual(before, rewriter.Transcript{}) || !reflect.DeepEqual(before, c.rewriteTranscript) {
-		t.Fatal("delegation changed the chat rewrite transcript")
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if len(seen) != 3 {
-		t.Fatalf("identical delegations must each be rewritten independently, rewrites=%d", len(seen))
-	}
-	for _, request := range seen[1:] {
-		if strings.Contains(request, "CHAT_TEXT") {
-			t.Fatal("chat text reached a delegation rewrite")
-		}
-	}
-	for _, body := range f.bodies[1:] {
-		if strings.Contains(body, "identical task") || !strings.Contains(body, "normalized") {
-			t.Fatalf("delegation body not rewritten: %s", body)
-		}
-	}
-}

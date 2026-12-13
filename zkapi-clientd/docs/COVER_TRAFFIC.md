@@ -42,7 +42,7 @@ needed. Existing saved rates are not changed by upgrading. Actual throughput can
 busy. Cover consumes bandwidth and remote resources, **not zkAPI credit**.
 
 Settings are saved atomically under the existing profile lock. Wallet records,
-credentials, rewriter settings and model choices are preserved. A configured
+credentials and model choices are preserved. A configured
 cover worker refuses non-Tor routing; clear it before disabling the Tor proxy.
 Older binaries may reject the new `cover` field; clear it before rollback.
 
@@ -68,7 +68,7 @@ Older binaries may reject the new `cover` field; clear it before rollback.
   (`shadenet://`) routing cannot host cover traffic; configuring cover there
   fails.
 - Only cancellation is inherited from the daemon, not diagnostics, wallet state,
-  rewriter context or conversation identity. No individual request logs; once
+  conversation identity. No individual request logs; once
   per minute and at shutdown, aggregate attempted/succeeded/failed/skipped and
   response-byte totals are printed. Raw remote errors/URLs/identities are omitted.
 
@@ -88,7 +88,7 @@ observer may distinguish destinations and small GETs from streamed inference.
 The selected hosts, generic User-Agent, TLS fingerprint, response sizes and
 schedule may themselves be recognizable. A global observer can still correlate
 traffic. This does not pad inference, conceal service startup/shutdown, make
-constant-rate encrypted traffic, or address the rewriter's direct connection.
+constant-rate encrypted traffic.
 Do not interpret the byte cap as a total network-wire bandwidth cap.
 
 Cover can compete with real requests for Tor bandwidth. If failures/skips stay

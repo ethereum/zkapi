@@ -359,7 +359,7 @@ func showConfigureSummary(c config.Config, ui setupPrompter) {
 	}
 	if c.KeyReuseWindowSeconds == 0 {
 		ui.Printf("Ephemeral key reuse: disabled; fresh key per inference request. New keys may wait for earlier settlement.\n")
-	} else if strings.HasPrefix(c.RelayURL, "tor://") || c.Rewriter.Enabled() {
+	} else if strings.HasPrefix(c.RelayURL, "tor://") {
 		ui.Printf("Ephemeral key reuse: up to %d seconds within prefix-continuing conversations only; fresh key on each conversation change.\n", c.KeyReuseWindowSeconds)
 	} else {
 		ui.Printf("Ephemeral key reuse: fixed window up to %d seconds; different chats and local clients can share a key and its spending cap. The provider can link those requests.\n", c.KeyReuseWindowSeconds)

@@ -16,7 +16,6 @@ import (
 
 	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/cover"
 	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/relay"
-	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/rewriter"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/shadenet"
 )
 
@@ -81,7 +80,6 @@ type ZKAPI struct {
 
 type Config struct {
 	Cover    cover.Config    `json:"cover,omitzero"`
-	Rewriter rewriter.Config `json:"rewriter,omitzero"`
 	// ManagementToken is a separate owner-only credential. It must never be
 	// published with config.json or shared with inference API clients.
 	ManagementToken       string `json:"-"`
@@ -186,9 +184,6 @@ func Default() (Config, error) {
 
 func Validate(c Config) error {
 	if err := c.Cover.Validate(c.RelayURL); err != nil {
-		return err
-	}
-	if err := c.Rewriter.Validate(); err != nil {
 		return err
 	}
 	if c.DefaultModel != "" && !ValidModelID(c.DefaultModel) {

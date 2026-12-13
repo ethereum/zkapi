@@ -216,7 +216,7 @@ Run zkapi-clientd config --help for configuration options.
 Run zkapi-clientd --version to show the installed version.
 Vault: flag > ZKAPI_VAULT_PROTOCOL > saved config --vault-protocol > concession.
 Legacy selects the pinned old executable, requires a saved legacy choice or explicit --config-dir,
-and preserves native rewriter/cover settings. No automatic fallback or note conversion.
+and preserves native cover settings. No automatic fallback or note conversion.
 Config: ZKAPI_CLIENTD_CONFIG_DIR or the OS user config directory / zkapi-clientd.
 Mainnet is the default; Sepolia keeps a separate wallet.
 The network proxy is off by default. Verbose modes log private message content.`)
@@ -275,7 +275,7 @@ func serveConfig(c config.Config, args []string) (config.Config, error) {
 }
 
 func zkConfig(c config.Config, client *http.Client) zkapi.Config {
-	return zkapi.Config{ClientURL: c.ZKAPI.ClientURL, BridgeToken: c.ZKAPI.BridgeToken, Network: c.ZKAPI.Network, HTTPClient: client, KeyReuseWindow: time.Duration(c.KeyReuseWindowSeconds) * time.Second, TorMode: relay.IsTor(c.RelayURL), TorEndpoint: c.RelayURL, Rewriter: c.Rewriter, ExitRPCURL: c.ZKAPI.ExitRPCURL, BundlerURL: c.ZKAPI.BundlerURL, BillingMode: c.BillingMode}
+	return zkapi.Config{ClientURL: c.ZKAPI.ClientURL, BridgeToken: c.ZKAPI.BridgeToken, Network: c.ZKAPI.Network, HTTPClient: client, KeyReuseWindow: time.Duration(c.KeyReuseWindowSeconds) * time.Second, TorMode: relay.IsTor(c.RelayURL), TorEndpoint: c.RelayURL, ExitRPCURL: c.ZKAPI.ExitRPCURL, BundlerURL: c.ZKAPI.BundlerURL, BillingMode: c.BillingMode}
 }
 
 type zkInference struct{ *zkapi.Client }
@@ -527,14 +527,6 @@ func serveSnapshot(ctx context.Context, dir string, c, expected config.Config, o
 		return err
 	}
 	api.DefaultModel = c.DefaultModel
-	api.RewriterNotice = c.Rewriter.Notice
-	// Brand the rewrite prelude for the harness that fronts this daemon.
-	// This sets the visible label, the JSON metadata field
-	// ("lunarproxy_rewrite") and the synthetic chunk ID.
-	api.Identity.RewriteName = "lunarproxy"
-	if c.Rewriter.Enabled() {
-		fmt.Fprintln(out, "WARNING: rewriter enabled: uncached user text goes DIRECTLY to the configured rewriter, outside Tor/zkAPI. Target history replays saved rewrites; cache misses rewrite historical user turns. Style rewriting does not guarantee anonymity.")
-	}
 	api.RequireAPIKey = c.RequireAPIKey
 	api.WebSearch = c.WebSearch
 	api.Status = server.ServiceStatus{Backend: c.Backend}

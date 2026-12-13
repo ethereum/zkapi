@@ -12,7 +12,7 @@ $CLIENT config --vault-protocol default     # restore default: concession
 ```
 
 Use `--config-dir DIR` when editing a non-default profile. Saving legacy requires
-a compatible existing legacy profile. Native rewriter/cover settings are
+a compatible existing legacy profile. Native cover settings are
 preserved and implemented by both protocol stacks. The preference editor always runs locally, allowing
 you to switch back even when legacy is selected. No network calls or payments.
 
@@ -112,15 +112,15 @@ protocol source in a temporary directory, applies `packaging/legacy/privacy.patc
 (the adapter wiring), and overlays current files listed in
 `packaging/legacy/shared-files.txt`; files of the shared packages come from the
 pinned shared module's `pkg/`, with imports mapped back to the old `internal/`
-paths ([shared packages](DEVELOPMENT.md#shared-packages)). Rewriter, target transcript, server preview,
-cover worker and their tests are shared verbatim—not independent forks. The
+paths ([shared packages](DEVELOPMENT.md#shared-packages)). Cover worker and its
+tests are shared verbatim—not independent forks. The
 script runs the legacy race suite and vet, builds `bin/zkapi-clientd-legacy-privacy`,
 and updates `cmd/zkapi-clientd/legacy_client.sha256`. Rebuild the primary client
 afterward to embed that pin. The script uses the local Git checkpoint and current
 Go toolchain; it never touches live profiles or starts a wallet. Run it after
 shared privacy changes so both protocol engines stay in sync.
 
-Switching protocols therefore preserves rewriter URL/key/model, exact saved
+Switching protocols therefore preserves cover settings, exact saved
 rewrites during each process lifetime, conversation-aware OR-key reuse rules,
 Tor isolation, preview mode, and cover rate/targets/concurrency. Stopping and
 restarting still clears in-memory transcripts and keys in either protocol;

@@ -10,7 +10,6 @@ import (
 
 	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/activity"
 	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/relay"
-	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/rewriter"
 )
 
 // Delegate sends one self-contained, non-streaming completion as an
@@ -138,10 +137,8 @@ func checkDelegationBody(body json.RawMessage) error {
 	return nil
 }
 
-// prepareDelegation opens this call's isolated Tor stream while any configured
-// rewrite runs, so an unavailable Tor fails before a lease is requested. The
-// rewrite uses a transcript scoped to this call: no earlier delegation or chat
-// turn is replayed, and nothing is retained for later requests.
+// prepareDelegation opens this call's isolated Tor stream before a lease is
+// requested. Prompt rewriting, when configured, lives in lunarproxy.
 func (c *Client) prepareDelegation(ctx context.Context, body json.RawMessage, identity string) (json.RawMessage, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -151,19 +148,7 @@ func (c *Client) prepareDelegation(ctx context.Context, body json.RawMessage, id
 	}
 	ready := make(chan error, 1)
 	go func() { ready <- prepare(ctx, c.config.TorEndpoint, c.config.InferenceBaseURL, identity) }()
-	var err error
-	if c.config.Rewriter.Enabled() {
-		var transcript rewriter.Transcript
-		// No notice is published: delegation results carry no rewrite preview.
-		body, _, err = transcript.Rewrite(ctx, body, c.config.Rewriter)
-		if err != nil {
-			cancel()
-		}
-	}
 	routeErr := <-ready
-	if err != nil {
-		return nil, err
-	}
 	if routeErr != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

@@ -51,14 +51,6 @@ no direct fallback. Unlike explicit Tor mode there is no per-conversation
 isolation, and cover traffic stays Tor-only. See [ShadeNet](docs/CLI_ZKAPI.md#shadenet)
 and [PRIVACY.md](docs/PRIVACY.md).
 
-## Optional prompt rewriter
-
-`config --rewriter-url http://localhost:8012 --rewriter-model qwen3.8-flash-next`
-configures direct normalization with an immediate streamed preview. Saved
-rewrites form a separate target-side history; normal continuations send only
-new user text to the rewriter. Cache misses rewrite unknown historical user
-turns rather than passing them raw. This discloses original text to the rewriter. See [configuration, privacy limits and client display](docs/REWRITER.md).
-
 ## Delegation for other AI programs (MCP)
 
 `zkapi-clientd --config-dir PROFILE mcp` is a stdio MCP server for AI hosts.
@@ -66,8 +58,8 @@ It attaches to the running `serve` daemon (never starts, funds or configures
 it) and offers `zkapi_delegate`, one paid, independent frontier-model
 completion per call, plus free `zkapi_list_models`. Delegation requires
 `tor://` routing with `IsolateSOCKSAuth`; each call gets a fresh key and Tor
-identity, never web search. The provider (and any configured rewriter) still
-reads the task, and network anonymity is not guaranteed. Development
+identity, never web search. The provider still reads the task, and network
+anonymity is not guaranteed. Development
 builds only. See [MCP delegation](docs/MCP_DELEGATION.md) and the portable
 agent skill in [skills/zkapi-delegate](skills/zkapi-delegate/SKILL.md).
 

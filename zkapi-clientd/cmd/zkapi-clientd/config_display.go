@@ -41,10 +41,6 @@ func printSavedConfig(dir string, out io.Writer) error {
 	if c.BillingMode == "" {
 		values["billing_mode"] = "metered"
 	}
-	values["rewriter"] = map[string]any{"url": safeConfigURL(c.Rewriter.URL), "model": c.Rewriter.Model, "api_key": redactCredential(c.Rewriter.APIKey), "notice": c.Rewriter.Notice, "instruction": c.Rewriter.EffectiveInstruction(), "instruction_source": "default"}
-	if c.Rewriter.Instruction != "" {
-		values["rewriter"].(map[string]any)["instruction_source"] = "custom"
-	}
 	urls := strings.Fields(c.Cover.URLs)
 	for i := range urls {
 		urls[i] = safeConfigURL(urls[i])

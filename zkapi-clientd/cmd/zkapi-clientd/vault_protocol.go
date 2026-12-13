@@ -85,7 +85,7 @@ func legacyDispatchPlan(dir string, explicitDir bool, c config.Config, args []st
 			return "", nil, errors.New("legacy dispatch cannot override its pinned companion/setup; use a prepared legacy profile")
 		}
 	}
-	// Shared rewriter/cover settings pass unchanged to the privacy-enabled
+	// Shared cover settings pass unchanged to the privacy-enabled
 	// legacy engine. Never fall back to the older privacy-less executable.
 	if c.ZKAPI.ExitRPCURL != "" || c.ZKAPI.BundlerURL != "" || c.ZKAPI.WithdrawalFees != "" {
 		return "", nil, errors.New("preserved legacy client cannot interpret concession exit options")
@@ -128,7 +128,7 @@ func dispatchLegacy(dir string, explicitDir bool, args []string) error {
 	if err := checkProtocolArtifact(c.ZKAPI.Binary, legacyCompanionHash); err != nil {
 		return err
 	}
-	fmt.Fprintln(os.Stderr, "Vault protocol: legacy (zkapi-v2-note-bound-v1), using pinned legacy protocol engine and companion; shared rewriter/cover settings preserved. Historical deposit gas is high; legacy admission may be closed or retired. Selection is not funding approval or proof of live availability.")
+	fmt.Fprintln(os.Stderr, "Vault protocol: legacy (zkapi-v2-note-bound-v1), using pinned legacy protocol engine and companion; shared cover settings preserved. Historical deposit gas is high; legacy admission may be closed or retired. Selection is not funding approval or proof of live availability.")
 	// Replace, rather than detach: terminal interaction, signals, daemon locks
 	// and exit status remain owned by the selected native protocol client.
 	return syscall.Exec(binary, forwarded, os.Environ())

@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/rewriter"
 	"io"
 	"net"
 	"net/http"
@@ -34,7 +33,6 @@ const (
 // repository's zkapi-walletd (crates/zkapi-companion); a daemon that does not
 // speak the bridge protocol or authenticate is rejected.
 type Config struct {
-	Rewriter         rewriter.Config `json:"-"`
 	TorEndpoint      string          `json:"-"`
 	ClientURL        string          `json:"client_url"`
 	BridgeToken      string          `json:"bridge_token"`
@@ -54,7 +52,6 @@ type Config struct {
 }
 
 type Client struct {
-	rewriteTranscript rewriter.Transcript // serialized by requestSlot
 	leaseMu           sync.Mutex
 	usedLeases        map[[32]byte]uint64
 	requestSlot       chan struct{}
@@ -209,12 +206,6 @@ func validNullifierText(value string) bool {
 }
 
 func New(config Config) (*Client, error) {
-	if err := config.Rewriter.Validate(); err != nil {
-		return nil, err
-	}
-	if config.Rewriter.Enabled() && config.TorMode && !relay.IsTor(config.TorEndpoint) {
-		return nil, errors.New("rewriter Tor preparation requires a Tor endpoint")
-	}
 	if config.KeyReuseWindow < 0 || config.KeyReuseWindow > 5*time.Minute {
 		return nil, errors.New("zkAPI key reuse window must be between zero and five minutes")
 	}
@@ -445,7 +436,7 @@ func (c *Client) Complete(ctx context.Context, body json.RawMessage) (*http.Resp
 		return nil, err
 	}
 	var identity string
-	if c.config.TorMode || c.config.Rewriter.Enabled() {
+	if c.config.TorMode {
 		var err error
 		previous := c.conversation.serial
 		identity, err = c.selectConversation(body)
@@ -453,15 +444,6 @@ func (c *Client) Complete(ctx context.Context, body json.RawMessage) (*http.Resp
 			return nil, err
 		}
 		c.reportConversation(ctx, previous)
-	}
-	// Conversation classification uses the original incoming history, never the
-	// nondeterministic rewrite. Target history replays saved normalized turns.
-	if c.config.Rewriter.Enabled() {
-		var err error
-		body, err = c.rewritePrompt(ctx, body, identity)
-		if err != nil {
-			return nil, err
-		}
 	}
 	if c.ticketMode() {
 		ticket, err := c.acquireTicket(ctx, body)
