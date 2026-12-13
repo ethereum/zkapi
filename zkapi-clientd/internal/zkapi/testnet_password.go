@@ -10,6 +10,11 @@ import (
 
 const TestnetPasswordHeader = "X-ZKAPI-Testnet-Password"
 
+// ErrSepoliaUnreachable is a transient transport failure. It must not be
+// presented as missing configuration: the caller should retry once the
+// privacy transport is healthy.
+var ErrSepoliaUnreachable = errors.New("could not verify Sepolia access; check the server connection and retry")
+
 // CheckTestnetPassword uses the embedded deployment's server, never a remote
 // manifest or caller-supplied URL. It cannot redirect the shared credential.
 func CheckTestnetPassword(ctx context.Context, network, password string, client *http.Client) error {
@@ -42,7 +47,7 @@ func checkTestnetPasswordURL(ctx context.Context, endpoint, password string, cli
 	transport.Jar = nil
 	response, err := transport.Do(req)
 	if err != nil {
-		return errors.New("could not verify Sepolia access; check the server connection and retry")
+		return ErrSepoliaUnreachable
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusUnauthorized {

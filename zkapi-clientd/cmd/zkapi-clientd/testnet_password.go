@@ -38,14 +38,15 @@ func checkSepoliaAccess(ctx context.Context, dir string, c config.Config, _ setu
 
 // checkBudget is how long the verifier access check may take. Through a
 // privacy relay (tor, shadenet, socks5) the first request has to build a
-// circuit or ticketed tunnel, which routinely takes 30–60 s; a warm session
-// answers in seconds. Direct connections are quick, so keep a tight budget
-// there to fail fast on a wrong server.
+// circuit or ticketed tunnel, and a shadenet tunnel can wait in the budget
+// queue for up to 240 s before it is admitted. The budget must exceed that
+// queue or a healthy daemon is killed during startup. Direct connections are
+// quick, so keep a tight budget there to fail fast on a wrong server.
 func checkBudget(relayURL string) time.Duration {
 	if relayURL == "" {
 		return 20 * time.Second
 	}
-	return 2 * time.Minute
+	return 5 * time.Minute
 }
 
 // checkCtx bounds the verifier access check for the profile's transport.

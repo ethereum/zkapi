@@ -44,6 +44,9 @@ func runConfiguredServe(ctx context.Context, dir string, c, expected config.Conf
 		return nil
 	}
 	if err != nil {
+		if errors.Is(err, zkapi.ErrSepoliaUnreachable) {
+			return err
+		}
 		return configurationRequired(err)
 	}
 	return nil
