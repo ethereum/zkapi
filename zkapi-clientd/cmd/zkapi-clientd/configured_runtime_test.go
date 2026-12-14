@@ -221,7 +221,7 @@ func TestConfigPaymentRequiresConsentAndRejectsReplacedQuote(t *testing.T) {
 					if err != nil || approvals != 1 {
 						t.Fatalf("approval failed: %v, posts=%d", err, approvals)
 					}
-					if action == "withdraw" && (ui.asks != 1 || ui.continues != 1 || ui.confirms != 0 || strings.Contains(ui.String(), "withdrawal quote") || strings.Contains(ui.String(), "Payment URI:") || strings.Contains(ui.String(), "Local signing address:")) {
+					if action == "withdraw" && (ui.asks != 1 || ui.continues != 1 || ui.confirms != 0 || strings.Contains(ui.String(), "withdrawal quote") || strings.Contains(ui.String(), "Wallet link:") || strings.Contains(ui.String(), "Local signing address:")) {
 						t.Fatal("funded withdrawal asked extra questions or printed verbose payment details", ui.String())
 					}
 				} else if err == nil || approvals != 0 {

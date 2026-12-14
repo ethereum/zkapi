@@ -123,7 +123,7 @@ func TestWithdrawFeesPayoutQuotesASponsoredOperation(t *testing.T) {
 						t.Fatalf("missing %q in %s", want, out.String())
 					}
 				}
-				if strings.Contains(out.String(), "Required top-up") || strings.Contains(out.String(), "Payment URI") || strings.Contains(out.String(), "--fees wallet") {
+				if strings.Contains(out.String(), "Required top-up") || strings.Contains(out.String(), "Wallet link") || strings.Contains(out.String(), "--fees wallet") {
 					t.Fatalf("a payout quote asked for ETH or a wallet fee: %s", out.String())
 				}
 			} else if !strings.Contains(out.String(), "Maximum approved fee allowance") {

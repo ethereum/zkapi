@@ -101,7 +101,7 @@ func TestWithdrawSavedWalletRecordFinishesWalletPaid(t *testing.T) {
 	if err := runWithdrawal(context.Background(), c, []string{"--to", withdrawalTestDestination}, &out); err != nil {
 		t.Fatal(err)
 	}
-	if len(bodies) != 1 || bodies[0]["fees"] != nil || !strings.Contains(out.String(), "Available for network fees") || !strings.Contains(out.String(), "Payment URI: ethereum:") || strings.Contains(out.String(), "paid from the payout") {
+	if len(bodies) != 1 || bodies[0]["fees"] != nil || !strings.Contains(out.String(), "Available for network fees") || !strings.Contains(out.String(), "Wallet link: ethereum:") || strings.Contains(out.String(), "paid from the payout") {
 		t.Fatalf("wallet record quote: %+v %s", bodies, out.String())
 	}
 	out.Reset()
@@ -302,7 +302,7 @@ func TestWithdrawZeroETHSignerPaysTheFeeFromThePayout(t *testing.T) {
 		if !strings.Contains(out.String(), "Network fee: paid from the payout (this wallet needs no ETH)") {
 			t.Fatalf("%v: %s", args, out.String())
 		}
-		for _, forbidden := range []string{"Available for network fees", "Payment URI", "Send at least", "top-up", "--fees wallet", "fund the signing address"} {
+		for _, forbidden := range []string{"Available for network fees", "Wallet link", "Send at least", "top-up", "--fees wallet", "fund the signing address"} {
 			if strings.Contains(out.String(), forbidden) {
 				t.Fatalf("%v: a zero-ETH payout withdrawal showed %q: %s", args, forbidden, out.String())
 			}
