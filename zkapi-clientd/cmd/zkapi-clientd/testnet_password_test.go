@@ -265,3 +265,12 @@ finally:
 		})
 	}
 }
+
+func TestAccessCheckBudgetOutlastsTunnelQueue(t *testing.T) {
+	if got := checkBudget(""); got != 20*time.Second {
+		t.Fatalf("direct budget = %v", got)
+	}
+	if got := checkBudget("http://127.0.0.1:8118"); got < 240*time.Second {
+		t.Fatalf("relay budget %v does not cover the 240s tunnel queue", got)
+	}
+}

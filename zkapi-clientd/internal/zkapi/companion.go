@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/ethereum/zkapi/zkapi-clientd/internal/proc"
 )
 
 // CompanionConfig controls the pinned Rust wallet/prover process. Production
@@ -103,6 +105,7 @@ func CompanionCommand(ctx context.Context, config Config, companion CompanionCon
 	clientURL, _ := url.Parse(config.ClientURL)
 	args := []string{"--require-oa-org-key-source", "--oa-verifier-url", companion.VerifierURL, "--openrouter-inference-base", config.InferenceBaseURL, "client", "--deployment", manifestPath, "--mode", "direct-openrouter", "--no-fund", "--listen", clientURL.Host, "--state-dir", stateDir}
 	cmd := exec.CommandContext(ctx, binary, args...)
+	proc.SetParentDeathSignal(cmd)
 	// Explicit environment overrides prevent inherited testnet or legacy mode
 	// settings from silently changing the network and verification policy.
 	drop := []string{"OA_ZKAPI_TESTNET_PASSWORD=", "OA_ZKAPI_TESTNET_PASSWORD_FILE=", "ZKAPI_TESTNET_PASSWORD=", "OA_ZKAPI_BRIDGE_TOKEN=", "OA_ZKAPI_CHAIN_ID=", "OA_ZKAPI_REQUEST_LIMIT_MICRO_USD=", "ZKAPI_PROOF_SETUP_DIR=", "ZKAPI_REQUIRE_OA_ORG_KEY_SOURCE=", "ZKAPI_EXIT_RPC_URL=", "HTTP_PROXY=", "HTTPS_PROXY=", "ALL_PROXY=", "NO_PROXY=", "http_proxy=", "https_proxy=", "all_proxy=", "no_proxy="}

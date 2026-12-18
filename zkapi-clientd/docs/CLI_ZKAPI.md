@@ -22,7 +22,7 @@ diagnostic mode reports failures only, without claiming circuit/exit verificatio
 
 Bare `config` prints only pretty JSON with credentials/secret URL components
 redacted. It has no wallet or network side effects. All saved options, including
-vault/model/rewriter/cover, are under `config`; see [settings reference](CONFIGURATION.md).
+vault/model/cover, are under `config`; see [settings reference](CONFIGURATION.md).
 The top-level `set-*` commands are removed.
 
 Explicit `config --setup` creates the private configuration directory and defaults to
@@ -257,6 +257,38 @@ Plain `socks5://IP:PORT` remains available but has no conversation isolation.
 Keep the local API at its loopback URL. Stop `serve` before changing saved
 transport settings. `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, or `torify` alone
 do not select the Go client's route. See [PRIVACY.md](PRIVACY.md) for other limits.
+
+## ShadeNet
+
+`shadenet://IP:PORT` points the daemon at a ShadeNet CONNECT proxy instead of
+Tor. A token is required:
+
+```sh
+zkapi-clientd config --relay-url shadenet://127.0.0.1:9403 --shadenet-token TOKEN
+zkapi-clientd serve
+```
+
+The token is one shared proxy credential (1–512 printable ASCII characters)
+sent as `Proxy-Authorization: Basic` with the username `shadenet` on every
+CONNECT request. `config --setup` asks for it when the transport is
+`shadenet://` and saves it as `shadenet_token` in the private config file;
+`config --shadenet-token none` clears it, and requires the same command to
+also move `--relay-url` off the ShadeNet transport. The client accepts only a
+numeric loopback address, uses HTTPS CONNECT with destination certificate
+verification and remote name resolution, and fails closed: a refused tunnel
+or unreachable proxy is an error, never a direct fallback.
+
+ShadeNet has no Tor-style circuit isolation, but the daemon scopes provider
+credentials and tunnel pools to the current conversation: policy, catalog and
+inference requests in one conversation share one CONNECT tunnel (avoiding a
+fresh proof and queue wait), while a new conversation gets a fresh key and
+tunnel. The proxy
+credential itself is shared, and the proxy sees destinations and timing, never
+TLS plaintext. Cover traffic remains Tor-only and cannot run in ShadeNet mode.
+The managed companion still receives its payment traffic through the daemon's
+local CONNECT bridge, which routes over ShadeNet in this mode; external
+companions are rejected. `config` and `config --status` print the token
+redacted.
 
 ## Live diagnostics
 

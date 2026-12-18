@@ -3,6 +3,7 @@ pub mod compat;
 pub mod config;
 pub mod error;
 pub mod exit_kit;
+mod http_pool;
 pub mod indexer;
 mod oa_withdrawal;
 mod request_path;

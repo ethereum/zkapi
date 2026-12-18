@@ -134,11 +134,19 @@ impl IndexerClient {
     /// An indexer client whose every call (connect and full body) is bounded
     /// by `timeout`.
     pub fn with_timeout(base_url: impl Into<String>, timeout: Duration) -> Self {
-        let http = reqwest::Client::builder()
-            .connect_timeout(timeout)
-            .timeout(timeout)
-            .build()
-            .unwrap_or_default();
+        // Share the protocol server's pool: the pinned deployment serves
+        // the indexer from the same origin, so one HTTP/2 connection (and
+        // one ShadeNet tunnel) covers both.
+        let http = zkapi_client::testnet_auth::http_client().unwrap_or_else(|_| {
+            reqwest::Client::builder()
+                .connect_timeout(timeout)
+                .timeout(timeout)
+                .redirect(reqwest::redirect::Policy::none())
+                .pool_idle_timeout(Duration::from_secs(55))
+                .pool_max_idle_per_host(1)
+                .build()
+                .unwrap_or_default()
+        });
         Self {
             base_url: base_url.into().trim_end_matches('/').to_string(),
             http,
@@ -199,6 +207,7 @@ impl IndexerClient {
         let response = self
             .http
             .get(&url)
+            .timeout(self.timeout)
             .send()
             .await
             .map_err(|err| AuthError::Indexer(err.to_string()))?;

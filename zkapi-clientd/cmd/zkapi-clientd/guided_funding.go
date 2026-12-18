@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
-	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/relay"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/config"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/zkapi"
 )
@@ -22,6 +22,7 @@ type guidedFundingService interface {
 	Quote(context.Context, uint64, uint64) (zkapi.AddressPaymentQuote, error)
 	Approve(context.Context, string) (zkapi.AddressFundingStatus, error)
 	Resume(context.Context, uint64) (zkapi.AddressFundingStatus, error)
+	MinimumDeposit(context.Context) (uint64, error)
 }
 
 type localGuidedFunding struct {
@@ -51,9 +52,12 @@ func (s localGuidedFunding) Approve(ctx context.Context, id string) (zkapi.Addre
 func (s localGuidedFunding) Resume(ctx context.Context, amount uint64) (zkapi.AddressFundingStatus, error) {
 	return requestFunding(ctx, s.config, http.MethodPost, "/admin/funding/deposit", map[string]uint64{"amount": amount})
 }
+func (s localGuidedFunding) MinimumDeposit(_ context.Context) (uint64, error) {
+	return s.wallet.MinimumDeposit()
+}
 
 func runGuidedFunding(ctx context.Context, c config.Config, usdText, _ string, ui setupPrompter) error {
-	transport, err := relay.NewClient(c.RelayURL)
+	transport, err := newRelayClient(c)
 	if err != nil {
 		return err
 	}
@@ -145,7 +149,7 @@ type earlierDeploymentsKey struct{}
 func guidedFunding(ctx context.Context, service guidedFundingService, usdText string, ui setupPrompter, wait func(context.Context) error) error {
 	defer clearSetupProgress(ui)
 	setupProgress(ui, "Checking wallet status...")
-	ready, err := waitSetupWallet(ctx, service, ui, wait)
+	ready, err := waitSetupWallet(ctx, service, ui, wait, nil)
 	if err != nil {
 		return err
 	}
@@ -225,7 +229,7 @@ func guidedFunding(ctx context.Context, service guidedFundingService, usdText st
 	default:
 		return errors.New("saved funding needs attention; run zkapi-clientd config with the same configuration before restarting setup")
 	}
-	ready, err = waitSetupWallet(ctx, service, ui, wait)
+	ready, err = waitSetupWallet(ctx, service, ui, wait, nil)
 	if err != nil {
 		return err
 	}
@@ -253,15 +257,48 @@ func showSetupEscapePayoutCredits(ctx context.Context, service guidedFundingServ
 	return nil
 }
 
-func waitSetupWallet(ctx context.Context, service guidedFundingService, ui setupPrompter, wait func(context.Context) error) (zkapi.WalletReadiness, error) {
+// settlementWait reports whether err is a transient settlement/lock state
+// that should be waited out rather than treated as a configuration failure.
+func settlementWait(err error) bool {
+	var remote *zkapi.Error
+	if errors.As(err, &remote) && remote.Status == http.StatusConflict {
+		switch remote.Code {
+		case "pending_settlement", "lease_pending", "pending_request", "wallet_busy", "lease_session_conflict":
+			return true
+		}
+	}
+	var managed *managementError
+	if errors.As(err, &managed) {
+		switch managed.code {
+		case "pending_settlement", "lease_pending", "pending_request", "wallet_busy", "lease_session_conflict":
+			return true
+		}
+	}
+	return false
+}
+
+// waitSetupWallet waits for wallet readiness. When recover is non-nil, a
+// pending lease left by a killed process is recovered through the
+// companion's journaled proof before waiting again. recover never issues a
+// new lease; passing nil preserves the interactive setup behavior.
+func waitSetupWallet(ctx context.Context, service guidedFundingService, ui setupPrompter, wait func(context.Context) error, recover func(context.Context) error) (zkapi.WalletReadiness, error) {
 	defer clearSetupProgress(ui)
 	waiting := false
+	var lastRecovery time.Time
 	for {
-		state, err := service.Readiness(ctx)
+		// A readiness or withdrawal status read that does not answer is a
+		// transient relay or wallet hiccup, not a reason to abort the inference
+		// that is settling; ride it out with the same bounded retry budget the
+		// other funding reads use.
+		state, err := retryFundingRead(ctx, ui, "The wallet readiness", func() (zkapi.WalletReadiness, error) {
+			return service.Readiness(ctx)
+		})
 		if err != nil {
 			return state, err
 		}
-		withdrawal, err := service.Withdrawal(ctx)
+		withdrawal, err := retryFundingRead(ctx, ui, "The withdrawal status", func() (zkapi.AddressWithdrawalStatus, error) {
+			return service.Withdrawal(ctx)
+		})
 		if err != nil {
 			return state, err
 		}
@@ -275,6 +312,26 @@ func waitSetupWallet(ctx context.Context, service guidedFundingService, ui setup
 		}
 		if !state.PendingRequest && withdrawal.Phase != "waiting_settlement" {
 			return state, nil
+		}
+		if recover != nil {
+			// Recovery is bounded to one attempt per 30s. The companion's
+			// journaled proof makes it safe to resume; a still-pending lease
+			// is waited out rather than re-issued.
+			if time.Since(lastRecovery) >= 30*time.Second {
+				ui.Printf("Recovering interrupted request state; no new access is being issued.\n")
+				err := recover(ctx)
+				lastRecovery = time.Now()
+				if err == nil {
+					continue
+				}
+				if !settlementWait(err) {
+					return state, err
+				}
+			}
+			if err := wait(ctx); err != nil {
+				return state, err
+			}
+			continue
 		}
 		if !waiting {
 			setupProgress(ui, "Waiting for your previous inference to settle; checking automatically.")
@@ -343,6 +400,11 @@ func showSetupDepositPayment(ui setupPrompter, q zkapi.AddressPaymentQuote, upda
 
 func waitAndDeposit(ctx context.Context, service guidedFundingService, initial zkapi.AddressPaymentQuote, ui setupPrompter, wait func(context.Context) error) error {
 	defer clearSetupProgress(ui)
+	// The stuck-resume recovery shrinks the unsigned draft when risen fees
+	// price it out of the balance; bound it so a flapping fee view cannot
+	// rewrite the draft forever.
+	shrinks := 0
+	const maxSweepShrinks = 5
 	if !sameSetupDeposit(initial, initial) {
 		return errors.New("saved deposit requires explicit recovery; it cannot be automatically funded")
 	}
@@ -375,7 +437,18 @@ func waitAndDeposit(ctx context.Context, service guidedFundingService, initial z
 			state, statusErr := service.Address(ctx)
 			if statusErr == nil {
 				if !sameSetupFunding(state, initial) {
-					return errors.New("saved funding changed while waiting; stopped setup")
+					// An interrupted resize (this wizard's own shrink whose
+					// response died, another owner command) can durably save
+					// a new unsigned amount before the wizard sees it. Adopt
+					// the moved draft when it is the same wallet, vault and
+					// nonce; die only on a genuine takeover.
+					adopted, ok := adoptMovedDraft(ctx, service, state, initial)
+					if !ok {
+						return errors.New("saved funding changed while waiting; stopped setup")
+					}
+					ui.Printf("The saved deposit was resized to %s ETH; continuing with it.\n", fundingUnits(adopted.PrincipalWei, 18))
+					initial = adopted
+					approved = false
 				}
 				switch state.Phase {
 				case "deposit_pending", "confirming", "active":
@@ -426,7 +499,7 @@ func waitAndDeposit(ctx context.Context, service guidedFundingService, initial z
 		required, _ := new(big.Int).SetString(quote.RequiredTotalWei, 10)
 		if balance.Cmp(required) >= 0 {
 			if _, automatic := ui.(automaticDepositUI); automatic && !sweepSized {
-				resized, err := maximizeUnsignedDeposit(ctx, service, quote)
+				resized, err := maximizeUnsignedDeposit(ctx, service, quote, 0)
 				if err != nil {
 					return err
 				}
@@ -461,6 +534,7 @@ func waitAndDeposit(ctx context.Context, service guidedFundingService, initial z
 				// The serialized address read waits for any in-flight signing
 				// operation before exposing its durable journal. Never retry an
 				// approval until that read establishes a safely unsigned intent.
+				setupProgress(ui, "Deposit approval did not complete: %v", approveErr)
 				setupProgress(ui, "Checking saved deposit progress after an interrupted response.")
 				state, err = readGuidedDeposit(ctx, service, ui, wait)
 				if err != nil {
@@ -508,6 +582,22 @@ func waitAndDeposit(ctx context.Context, service guidedFundingService, initial z
 				return errors.New("saved funding needs attention; run zkapi-clientd config before continuing (a reverted transaction is never retried automatically)")
 			}
 		}
+		// The saved unsigned amount no longer fits under the live fees. An
+		// unattended boot must not wait forever for a balance that will not
+		// grow: shrink the unsigned draft to what still fits (floored at the
+		// vault's minimum deposit) and keep moving. A failure to shrink, or a
+		// draft already at the floor, keeps waiting exactly as before.
+		if _, automatic := ui.(automaticDepositUI); automatic && shrinks < maxSweepShrinks {
+			if resized, err := shrinkUnsignedDepositToFit(ctx, service, quote); err == nil && resized.Amount != quote.Amount {
+				clearSetupProgress(ui)
+				ui.Printf("Network fees rose since this deposit was prepared; resizing it to %s ETH so it can still be sent. The remainder stays in your receiving wallet.\n", fundingUnits(resized.PrincipalWei, 18))
+				initial = resized
+				sweepSized = true
+				approved = false
+				shrinks++
+				continue
+			}
+		}
 		if approved {
 			ui.Printf("The receiving balance no longer covers the deposit and fees. Waiting for ETH again; press Enter again once funded.\n")
 			approved = false
@@ -537,6 +627,37 @@ func setupFundingProgressKey(quote zkapi.AddressPaymentQuote) string {
 
 func sameSetupFunding(state zkapi.AddressFundingStatus, quote zkapi.AddressPaymentQuote) bool {
 	return state.BillingAsset == "native_eth" && state.ChainID == quote.ChainID && state.DeploymentID == quote.DeploymentID && strings.EqualFold(state.Address, quote.Address) && state.Amount == quote.Amount
+}
+
+// sameDraftIdentity reports whether two unsigned deposit drafts belong to
+// the same wallet, vault and nonce: everything except the principal and its
+// commitment, which a resize legitimately rewrites.
+func sameDraftIdentity(a, b zkapi.AddressPaymentQuote) bool {
+	return a.Kind == b.Kind && a.ChainID == b.ChainID && a.DeploymentID == b.DeploymentID &&
+		strings.EqualFold(a.Contract, b.Contract) && strings.EqualFold(a.Address, b.Address) &&
+		a.Nonce == b.Nonce && a.Destination == "" && b.Destination == "" &&
+		a.NoteID == 0 && b.NoteID == 0
+}
+
+// adoptMovedDraft re-syncs the wizard with an unsigned draft that moved
+// underneath it (an interrupted resize, a concurrent owner command). It
+// adopts only a definitely-unsigned draft of the same identity; anything
+// else leaves the caller to its strict handling.
+func adoptMovedDraft(ctx context.Context, service guidedFundingService, state zkapi.AddressFundingStatus, initial zkapi.AddressPaymentQuote) (zkapi.AddressPaymentQuote, bool) {
+	if state.TransactionHash != "" || state.Amount == 0 || state.Amount == initial.Amount {
+		return zkapi.AddressPaymentQuote{}, false
+	}
+	if state.Phase != "ready" && state.Phase != "waiting_funds" {
+		return zkapi.AddressPaymentQuote{}, false
+	}
+	quote, err := service.Quote(ctx, state.Amount, 0)
+	if err != nil || !sameDraftIdentity(quote, initial) {
+		return zkapi.AddressPaymentQuote{}, false
+	}
+	if _, err := paymentRequestURI(quote); err != nil {
+		return zkapi.AddressPaymentQuote{}, false
+	}
+	return quote, true
 }
 
 func readGuidedDeposit(ctx context.Context, service guidedFundingService, ui setupPrompter, wait func(context.Context) error) (zkapi.AddressFundingStatus, error) {

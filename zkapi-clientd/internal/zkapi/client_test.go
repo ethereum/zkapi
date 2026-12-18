@@ -8,6 +8,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -65,8 +66,12 @@ func TestCompleteReturnsLiveSSEAndSendsNoPromptToCompanion(t *testing.T) {
 	prompt := json.RawMessage(`{"model":"example/model","messages":[{"role":"user","content":"private prompt"}],"stream":true,"tools":[{"type":"function"}]}`)
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		data, _ := io.ReadAll(r.Body)
-		if string(data) != string(prompt) {
-			t.Error("request body changed")
+		var got, want map[string]any
+		_ = json.Unmarshal(data, &got)
+		_ = json.Unmarshal(prompt, &want)
+		want["max_tokens"] = float64(8192)
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("request body changed: got %s", data)
 		}
 		if r.Header.Get("Authorization") != "Bearer ephemeral-test-key" {
 			t.Error("wrong inference credential")
@@ -249,4 +254,36 @@ func TestInferenceNeverInheritsCookieJar(t *testing.T) {
 		t.Fatal(err)
 	}
 	response.Body.Close()
+}
+
+func TestCapDefaultCompletionTokens(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"adds default", `{"model":"m","messages":[]}`, `"max_tokens":8192`},
+		{"keeps explicit max_tokens", `{"model":"m","messages":[],"max_tokens":100}`, `"max_tokens":100`},
+		{"keeps max_completion_tokens", `{"model":"m","messages":[],"max_completion_tokens":100}`, `"max_completion_tokens":100`},
+		{"replaces null", `{"model":"m","messages":[],"max_tokens":null}`, `"max_tokens":8192`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := string(capDefaultCompletionTokens(json.RawMessage(tc.in)))
+			if !strings.Contains(got, tc.want) {
+				t.Fatalf("got %s, want it to contain %s", got, tc.want)
+			}
+			if tc.name == "adds default" || tc.name == "replaces null" {
+				if strings.Contains(got, "max_completion_tokens") {
+					t.Fatalf("unexpected max_completion_tokens: %s", got)
+				}
+			}
+		})
+	}
+	if got := string(capDefaultCompletionTokens(json.RawMessage(`not json`))); got != `not json` {
+		t.Fatalf("non-JSON changed: %q", got)
+	}
+	if got := string(capDefaultCompletionTokens(json.RawMessage(`{"model":"m"}`))); got != `{"model":"m"}` {
+		t.Fatalf("non-chat body changed: %s", got)
+	}
 }

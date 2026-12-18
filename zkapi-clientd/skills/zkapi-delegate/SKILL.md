@@ -32,12 +32,9 @@ zkAPI's credential and payment protocol keeps calls unlinkable to the user's
 payments, and each call uses a fresh authenticated Tor identity. That is not
 guaranteed network anonymity: timing, shared Tor exits, traffic correlation or
 a misconfigured Tor service can still link calls. Content is not hidden: the
-model provider reads the task and context in plain text and may log them. If
-the operator configured a prompt rewriter, the original task and context also
-go directly to that endpoint outside Tor and zkAPI, and it can read and link
-calls; nothing here attests where it runs. The daemon's host machine (local or a
-trusted execution environment) is trusted with everything; this tool does not
-prove where any model runs. Writing style, rare facts and pasted code can
+model provider reads the task and context in plain text and may log them. The
+daemon's host machine (local or a trusted execution environment) is trusted
+with everything; this tool does not prove where any model runs. Writing style, rare facts and pasted code can
 identify the user, so minimize before every call:
 
 - Send only the excerpt and facts the question needs, not whole files, logs or

@@ -522,26 +522,16 @@ func TestGaslessApprovedCopyIsJournaledBeforeItsDryRun(t *testing.T) {
 	}
 	g.dropDryRunOnce = true
 	g.f.mu.Unlock()
-	if _, err := f.h.ApproveAddressWithdrawal(payoutContext(payoutFees), quote.ID); err == nil {
-		t.Fatal("a lost dry run answer was taken for success")
+	// A lost dry-run answer is retried against the same RPC; the journaled
+	// copy (written before any dry run) makes that safe, so the approval
+	// completes on the retried dry run.
+	status, err := f.h.ApproveAddressWithdrawal(payoutContext(payoutFees), quote.ID)
+	if err != nil || status.Phase != "op_submitted" || len(g.sends) != 1 {
+		t.Fatalf("the approval did not complete on the retried dry run: %+v %v", status, err)
 	}
-	w := f.journal(t).Withdrawal
-	if w.UserOp == nil || w.Phase != "op_built" || w.Authorization == nil || w.Authorization.Nonce != w.UserOp.Nonce || len(g.sends) != 0 {
-		t.Fatalf("the signed copy was not journaled: %+v", w)
+	if !journaledFirst {
+		t.Fatal("the dry run saw a copy the journal did not hold")
 	}
-	saved := w.UserOp.Hash
-	g.f.mu.Lock()
-	g.dryRunHook = nil
-	g.f.mu.Unlock()
-	prepares := len(f.prepareBodies)
-	f.h = &FundingHandler{client: f.h.client, statePath: f.h.statePath}
-	status, err := f.h.WithdrawAddress(context.Background(), withdrawalTestDestination, f.noteID)
-	if err != nil || status.Phase != "op_submitted" || len(g.sends) != 1 || g.sends[0] != saved || len(f.prepareBodies) != prepares {
-		t.Fatalf("the journaled copy was not recovered: %+v %v %v", status, err, g.sends)
-	}
-	// The journal check ran on a later dry run too (none here: the
-	// recovered copy is sent as it was journaled).
-	_ = journaledFirst
 	f2, g2 := newGaslessWithdrawalFixture(t)
 	quote = authorizedQuote(t, f2, payoutFees)
 	g2.f.mu.Lock()

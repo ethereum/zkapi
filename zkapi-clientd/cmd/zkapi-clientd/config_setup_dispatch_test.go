@@ -89,7 +89,6 @@ func TestSettingsOnlyEditsNeverPrepareOrFund(t *testing.T) {
 		{"--setup", "--model", "provider/model"}, // settings-only options are saved first
 		{"--setup", "--cover-urls", "https://c.example/x"},
 		{"--setup", "--vault-protocol", "legacy"},
-		{"--usd", "3", "--clear-rewriter"},
 	} {
 		if handled, err := runConfigSettings(dir, args, io.Discard); !handled || err == nil {
 			t.Fatal("mixed setup/settings edit accepted", args, handled, err)

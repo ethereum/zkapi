@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/cover"
-	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/rewriter"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/config"
 )
 
@@ -61,7 +60,6 @@ func TestSavedLegacyNeedsNoRepeatedFlagAndEditorRemainsLocal(t *testing.T) {
 	next.ZKAPI.Binary = "/bundle/bin/zkapi-walletd"
 	next.ZKAPI.ProofSetupDir = "/bundle/share/proof-setup"
 	next.RelayURL = "tor://127.0.0.1:9050"
-	next.Rewriter = rewriter.Config{URL: "http://localhost:8012", Model: "m", APIKey: "rewriter-test-secret"}
 	next.Cover = cover.Config{Rate: 5, Concurrency: 4, URLs: "https://cover.example/static"}
 	if err := config.Update(dir, c, next); err != nil {
 		t.Fatal(err)

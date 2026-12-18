@@ -261,3 +261,30 @@ func TestFundingStateIsPerDeploymentAndLeavesTheLegacyFilesAlone(t *testing.T) {
 		}
 	}
 }
+
+// Rotating public RPC backends disagree on the fee view, so a saved cap can
+// sit below the live minimum seconds after quoting. The approval fixes the
+// principal, not the fee cap: signing adopts the live minimum (bounded by
+// the balance) instead of refusing forever.
+func TestNativeFundingSignsAtLiveMinimumWhenSavedCapIsStale(t *testing.T) {
+	f := newAddressFixture(t, true)
+	const amount = 747268
+	quote, err := f.h.QuoteAddressDeposit(context.Background(), amount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale, ok := new(big.Int).SetString(quote.MaxFeePerGas, 10)
+	if !ok {
+		t.Fatal("invalid saved fee cap")
+	}
+	base, _ := new(big.Int).SetString(strings.TrimPrefix(f.gasPrice, "0x"), 16)
+	f.gasPrice = "0x" + base.Mul(base, big.NewInt(2)).Text(16)
+	status, err := f.h.ApproveAddressDeposit(context.Background(), quote.ID)
+	if err != nil || status.Phase != "deposit_pending" || len(f.accepted) != 1 {
+		t.Fatalf("stale cap was not adopted: %+v %v", status, err)
+	}
+	tx := f.accepted[status.TransactionHash]
+	if tx == nil || tx.GasFeeCap().Cmp(stale) <= 0 {
+		t.Fatalf("signed fee cap did not follow the live view: cap %v saved %v", tx.GasFeeCap(), stale)
+	}
+}

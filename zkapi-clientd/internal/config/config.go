@@ -16,7 +16,7 @@ import (
 
 	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/cover"
 	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/relay"
-	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/rewriter"
+	"github.com/ethereum/zkapi/zkapi-clientd/internal/shadenet"
 )
 
 // Compatible requests share a provider credential within this fixed window,
@@ -79,8 +79,7 @@ type ZKAPI struct {
 }
 
 type Config struct {
-	Cover    cover.Config    `json:"cover,omitzero"`
-	Rewriter rewriter.Config `json:"rewriter,omitzero"`
+	Cover cover.Config `json:"cover,omitzero"`
 	// ManagementToken is a separate owner-only credential. It must never be
 	// published with config.json or shared with inference API clients.
 	ManagementToken       string `json:"-"`
@@ -94,8 +93,12 @@ type Config struct {
 	Backend               string `json:"backend"`               // fixed to zkapi; retained for existing profile compatibility
 	OrgURL                string `json:"org_url,omitempty"`     // legacy profile field; unused
 	VerifierURL           string `json:"verifier_url"`
-	RelayURL              string `json:"relay_url"` // empty: direct; wss: Wisp; socks5: proxy; tor: conversation isolation
-	Concurrency           int    `json:"concurrency"`
+	RelayURL              string `json:"relay_url"` // empty: direct; wss: Wisp; socks5: proxy; tor: conversation isolation; shadenet: local ShadeNet proxy
+	// ShadenetToken is the local shadenet proxy's credential, required when
+	// relay_url is shadenet://. It stays in this private config file beside
+	// bridge_token and api_key and is never printed or logged.
+	ShadenetToken string `json:"shadenet_token,omitempty"`
+	Concurrency   int    `json:"concurrency"`
 	// BillingMode is "metered" (the default when empty) or "ticket":
 	// fixed-price tickets that settle when bought and run concurrently.
 	BillingMode string `json:"billing_mode,omitempty"`
@@ -184,9 +187,6 @@ func Validate(c Config) error {
 	if err := c.Cover.Validate(c.RelayURL); err != nil {
 		return err
 	}
-	if err := c.Rewriter.Validate(); err != nil {
-		return err
-	}
 	if c.DefaultModel != "" && !ValidModelID(c.DefaultModel) {
 		return errors.New("invalid default model ID")
 	}
@@ -222,11 +222,21 @@ func Validate(c Config) error {
 			return errors.New("verifier_url must be an HTTPS origin without credentials, query, or path")
 		}
 	}
-	if _, err := relay.NewClient(c.RelayURL); err != nil {
+	if shadenet.IsShadenet(c.RelayURL) {
+		if _, err := shadenet.Endpoint(c.RelayURL); err != nil {
+			return err
+		}
+		if err := shadenet.ValidateToken(c.ShadenetToken); err != nil {
+			return err
+		}
+	} else if _, err := relay.NewClient(c.RelayURL); err != nil {
 		return err
 	}
 	if relay.IsTor(c.RelayURL) && c.ZKAPI.ExternalCompanion {
 		return errors.New("Tor mode requires the managed companion so payment traffic uses the configured Tor bridge")
+	}
+	if shadenet.IsShadenet(c.RelayURL) && c.ZKAPI.ExternalCompanion {
+		return errors.New("ShadeNet mode requires the managed companion so payment traffic uses the configured ShadeNet proxy")
 	}
 	if c.ZKAPI.Network != "mainnet" && c.ZKAPI.Network != "sepolia" {
 		return errors.New("ZKAPI network must be mainnet or sepolia")
@@ -355,6 +365,10 @@ func readConfig(dir string) (Config, error) {
 		*Config
 		ReuseWindow json.RawMessage `json:"key_reuse_window_seconds"`
 		WebSearch   json.RawMessage `json:"web_search"`
+		// LegacyRewriter accepts the removed prompt-rewriter section so old
+		// profiles still load. It is intentionally not stored: the next save
+		// drops it, and rewriting is handled outside the daemon.
+		LegacyRewriter json.RawMessage `json:"rewriter"`
 	}{Config: &c}
 	d := json.NewDecoder(io.LimitReader(f, 1<<20))
 	d.DisallowUnknownFields()

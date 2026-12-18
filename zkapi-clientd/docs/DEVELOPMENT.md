@@ -59,8 +59,8 @@ is not overwritten.
 
 ## Shared packages
 
-The payment-independent packages `activity`, `cover`, `delegatemcp`, `relay`,
-`rewriter` and `server` are not in this module. They live in
+The payment-independent packages `activity`, `cover`, `delegatemcp`, `relay`
+and `server` are not in this module. They live in
 `github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/...` (the `oa-clientd/` directory of
 `OpenAnonymity/oa-chat`), with their tests, and this module imports them through
 the immutable pseudo-version pinned in `go.mod`. That module's own command,
@@ -212,24 +212,16 @@ Default Linux profile: `${XDG_CONFIG_HOME:-$HOME/.config}/zkapi-clientd`.
 `OA_CHAT_CONFIG_DIR` variable and OS default. Preserve the original profile for
 wallet recovery. Never solve a lock conflict by removing wallet or lock files.
 
-Rewriting/cover remain opt-in. Cover defaults to 5 arrivals/sec when configured,
-uses explicit permitted HTTPS destinations, and can exceed 1 GiB/hour in response
-payload at its cap. Rewriting discloses original user text directly to the editor.
-Neither feature establishes anonymity; read [privacy](PRIVACY.md),
-[rewriter](REWRITER.md) and [cover traffic](COVER_TRAFFIC.md) limitations.
+Cover remains opt-in. It defaults to 5 arrivals/sec when configured, uses
+explicit permitted HTTPS destinations, and can exceed 1 GiB/hour in response
+payload at its cap. It does not establish anonymity; read
+[privacy](PRIVACY.md) and [cover traffic](COVER_TRAFFIC.md) limitations.
 
 ## Validation
 
 Both Go engines run the shared regression tests: original-history matching,
-rewritten transcript replay, OR-key reuse, rewrite-before-payment, streamed
-previews, SOCKS downgrade rejection, remote DNS, TLS checks, bounded cover workers
-and cancellation. The optional synthetic rewriter test contacts only the local
-service at port 8012, not zkAPI or a wallet:
-
-```sh
-cd zkapi-clientd
-ZKAPI_TEST_REWRITER=1 go test -v github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/rewriter -run '^TestLive'
-```
+OR-key reuse, streamed previews, SOCKS downgrade rejection, remote DNS, TLS
+checks, bounded cover workers and cancellation.
 
 Unit/local-fixture tests do not demonstrate Tor circuit construction, anonymity,
 live provider acceptance, on-chain proof verification or deployment readiness.

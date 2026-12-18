@@ -180,3 +180,12 @@ func TestReceiptJournalMissingCarriesOnlyACanonicalNullifier(t *testing.T) {
 		}
 	}
 }
+
+func TestSepoliaUnreachableIsRetryable(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	client := server.Client()
+	server.Close()
+	if err := checkTestnetPasswordURL(context.Background(), server.URL+"/v2/auth", "secret", client); !errors.Is(err, ErrSepoliaUnreachable) {
+		t.Fatalf("transport failure = %v, want ErrSepoliaUnreachable", err)
+	}
+}

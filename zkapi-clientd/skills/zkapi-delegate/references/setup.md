@@ -26,11 +26,6 @@ legacy-vault profile can run the adapter, but its engine refuses delegation.
 
 Delegation never enables web search, whatever the chat default.
 
-If the profile configures the optional prompt rewriter, every delegated task
-and context is sent in original form directly to that endpoint, outside Tor and
-zkAPI, and it can read and link calls. Point it only at a rewriter you trust
-(local or a TEE you chose); the adapter does not attest where it runs.
-
 ## MCP host configuration
 
 The server is `zkapi-clientd [--config-dir PROFILE] mcp` over stdio. Use
