@@ -1,0 +1,7 @@
+node_modules/
+# The coordinator's mirror of the chain (`coordinator.mjs sync`) and local
+# server state.
+work/
+state/
+*.env
+zkapi-ceremony-receipt-*.json

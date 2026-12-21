@@ -148,6 +148,15 @@ All commands run from `protocol/rust` at the frozen circuit revision
    snarkjs zkey beacon <circuit>_000n.zkey <circuit>_final.zkey <beacon> 10
    ```
 
+   [`../../ceremony`](../../ceremony/README.md) automates this step: a
+   server queues the contributors and verifies each upload, each contributor
+   runs one script, and the coordinator's `sync` records every contribution
+   in `contributions/NNNN-<name>.json` as a commit authored by its
+   contributor. `ceremony.json` (committed before the first contribution)
+   pins the R1CS and powers-of-tau hashes, the initial zkeys and the
+   beacon's block height; `contributions/beacon.json` records the beacon
+   applied and the transcript's SHA-256.
+
    - At least three contributions, **at least two of them by parties the
      operator did not select** (nominated by the external reviewers or by a
      public call), then a public random beacon fixed in advance (for example
