@@ -1,4 +1,5 @@
 // The four snarkjs calls of a phase-2 ceremony.
+import { readFile } from "node:fs/promises";
 import * as snarkjs from "snarkjs";
 import { BEACON_ITERATIONS_EXP } from "./common.mjs";
 
@@ -25,7 +26,11 @@ export async function beacon(oldZkey, newZkey, beaconHex) {
 export async function verify(r1cs, ptau, zkey) {
   const errors = [];
   const logger = { ...quiet, error: (m) => errors.push(String(m)), warn: (m) => errors.push(String(m)) };
-  const ok = await snarkjs.zKey.verifyFromR1cs(r1cs, ptau, zkey, logger);
+  // snarkjs opens the powers of tau once more inside the check of the H
+  // query and never closes it. Node 24 only warns when the garbage collector
+  // closes such a handle; Node 26 aborts the process. Given the bytes, snarkjs
+  // opens no file for it.
+  const ok = await snarkjs.zKey.verifyFromR1cs(r1cs, new Uint8Array(await readFile(ptau)), zkey, logger);
   if (ok !== true) throw new Error(`snarkjs zkey verify failed${errors.length ? `: ${errors.join("; ")}` : ""}`);
 }
 

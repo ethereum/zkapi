@@ -191,7 +191,10 @@ test("bad uploads are refused and leave the chain where it was", async () => {
     // An oversized upload.
     const big = await api.lease("big", "big@example.org");
     await writeFile(join(scratch, "big.zkey"), Buffer.alloc(4 << 20));
-    await assert.rejects(api.upload(big.lease, "request", join(scratch, "big.zkey")), (e) => e.code === "too_large");
+    await assert.rejects(api.upload(big.lease, "request", join(scratch, "big.zkey")), (e) =>
+      // The server answers before it reads the body; a client still writing
+      // may see the closed connection instead of the answer.
+      ["too_large", "unreachable"].includes(e.code));
 
     assert.equal((await api.status()).tip, 0);
     assert.equal((await api.status()).lease_active, true);

@@ -11215,6 +11215,9 @@ function client(baseUrl, password) {
   };
 }
 
+// lib/snark.mjs
+import { readFile as readFile2 } from "node:fs/promises";
+
 // node_modules/ffjavascript/src/scalar.js
 var scalar_exports = {};
 __export(scalar_exports, {
@@ -22206,7 +22209,7 @@ async function contribute2(oldZkey, newZkey, name, entropy) {
 async function verify2(r1cs, ptau, zkey) {
   const errors = [];
   const logger = { ...quiet, error: (m) => errors.push(String(m)), warn: (m) => errors.push(String(m)) };
-  const ok = await zkey_exports.verifyFromR1cs(r1cs, ptau, zkey, logger);
+  const ok = await zkey_exports.verifyFromR1cs(r1cs, new Uint8Array(await readFile2(ptau)), zkey, logger);
   if (ok !== true) throw new Error(`snarkjs zkey verify failed${errors.length ? `: ${errors.join("; ")}` : ""}`);
 }
 async function shutdown() {
@@ -22215,7 +22218,7 @@ async function shutdown() {
 
 // lib/zkey.mjs
 import { createHash as createHash2 } from "node:crypto";
-import { readFile as readFile2 } from "node:fs/promises";
+import { readFile as readFile3 } from "node:fs/promises";
 var Q = 21888242871839275222246405745257275088696311157297823662689037894645226208583n;
 var R_INV = modInverse((1n << 256n) % Q, Q);
 var N8 = 32;
@@ -22304,7 +22307,7 @@ function mpcParams(buf) {
   return { csHash, contributions };
 }
 async function mpcParamsOfFile(path) {
-  return mpcParams(await readFile2(path));
+  return mpcParams(await readFile3(path));
 }
 
 // contribute.mjs
