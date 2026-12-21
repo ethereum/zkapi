@@ -1,0 +1,25 @@
+{
+  "circuit_id": "zkapi-v2-concession-v2",
+  "setup_id": "mpc-1",
+  "snarkjs_version": "0.7.5",
+  "r1cs_sha256": {
+    "request": "28067d5f6f8b222a5af37cf53239f04a972f6fc0d0c031ed0ad99bc1d4820cfd",
+    "withdrawal": "cd332f7b3876a9a7f883bf8d3f7baa8c090ce8a301c7495ee4ccedfc4f485401"
+  },
+  "ptau": "powersOfTau28_hez_final_16.ptau",
+  "ptau_sha256": "1c401abb57c9ce531370f3015c3e75c0892e0f32b8b1e94ace0f6682d9695922",
+  "ptau_blake2b512": "6a6277a2f74e1073601b4f9fed6e1e55226917efb0f0db8a07d98ab01df1ccf43eb0e8c3159432acd4960e2f29fe84a4198501fa54c8dad9e43297453efec125",
+  "circuit_hash": {
+    "request": "6191dc41317f026e76b244ae10a46fcdcc171d68dfacdb1ec4eaacfd0b48b4a1cb51ff65c07b367c2663a936ac1b99902de4abb633416d40f20c948aa3889d95",
+    "withdrawal": "a0976f4bb9107945d7118e8ab31006631ca920b718f12fdf42c5a72e6bbf37754d9ef209f7ddd5bb4c03bed00aa9875247c69d5d9cf6134096d6868f4d9b4035"
+  },
+  "initial_zkey_sha256": {
+    "request": "ea353a16586bda7463390fb596d3f0ff9afa1f1d5b42c3e02938327d571478e2",
+    "withdrawal": "aadabf74af50de39bbd4a688dfcdb7c6695b95a33b290e2401505f37dd734dc9"
+  },
+  "beacon": {
+    "source": "hash of the Ethereum mainnet block at block_number",
+    "block_number": 26732000,
+    "iterations_exp": 10
+  }
+}
