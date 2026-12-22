@@ -1,0 +1,21 @@
+{
+  "circuit_id": "zkapi-v2-concession-v2",
+  "setup_id": "mpc-1",
+  "index": 2,
+  "name": "Vitalik Buterin",
+  "email": "v@buterin.com",
+  "accepted_at": "2026-12-22T04:05:06.135Z",
+  "snarkjs_version": "0.7.5",
+  "circuits": {
+    "request": {
+      "contribution_hash": "076b3de5fcbdb04f38937872ea734e389969cc85588553c89fc16d1362d8010e430c178e6c68d811067e0022ef74c2559f15cc3534833f3123bef5e6beee18ed",
+      "zkey_sha256": "5185a7689a654575aa8a421e92fe7d2f90dbff765f0ee8fda5169b4581f406e2",
+      "previous_zkey_sha256": "b15ee488f9e10fff7fbbe7ba085216be8a4dfce30a7f08ab5d8b6d6c79651acc"
+    },
+    "withdrawal": {
+      "contribution_hash": "8e7b5fea73fa397d74df0cb081580a350782ee6ec16e428b29bc7611cffee3853d639640d881487e288400093edacf1cd3f58d73a058648b431331343aa357f4",
+      "zkey_sha256": "6edb10862a886354a7609ab480b7a61b1cee0ff4959cd328b13ffe73de781bb1",
+      "previous_zkey_sha256": "5c1d7d39c4430fff9bde5b6168db4cf850f162cc2fba5961acc44e274d67a686"
+    }
+  }
+}
