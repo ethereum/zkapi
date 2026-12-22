@@ -1,0 +1,19 @@
+# The ceremony server. TLS is terminated by the host's reverse proxy, which
+# forwards to 127.0.0.1:8787 and must allow request bodies of 32 MB (nginx:
+# `client_max_body_size 32m;`) and set X-Forwarded-For.
+#
+# ceremony.env holds CEREMONY_PASSWORD_SHA256=<sha256 hex of the password>.
+services:
+  ceremony:
+    build: .
+    restart: unless-stopped
+    env_file: ceremony.env
+    environment:
+      CEREMONY_TRUST_PROXY: "1"
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - ceremony-data:/data
+
+volumes:
+  ceremony-data:

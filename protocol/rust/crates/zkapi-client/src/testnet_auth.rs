@@ -1,8 +1,40 @@
 //! Password transport for the explicitly selected Sepolia protocol server.
 //! Never use this transport for an indexer, Ethereum RPC, verifier or provider.
+use std::sync::OnceLock;
+use std::time::Duration;
+
 use crate::error::ClientError;
 
+// One pool per process, keyed internally by origin. Quote/auth calls carry
+// the same protocol credential, so sharing their connection does not link
+// distinct user identities; it avoids opening a fresh proof-gated tunnel for
+// every quote leg.
+fn shared_http() -> Result<reqwest::Client, ()> {
+    static HTTP: OnceLock<Result<reqwest::Client, ()>> = OnceLock::new();
+    HTTP.get_or_init(|| {
+        reqwest::Client::builder()
+            // Leave headroom over the 270s per-request queue-aware timeout.
+            .timeout(Duration::from_secs(300))
+            .redirect(reqwest::redirect::Policy::none())
+            // Keep the quote/indexer connection for the lease POST that
+            // follows it, so one origin uses one ShadeNet stream.
+            .pool_idle_timeout(Duration::from_secs(55))
+            .pool_max_idle_per_host(1)
+            .build()
+            .map_err(|_| ())
+    })
+    .clone()
+}
+
 const HEADER: &str = "X-ZKAPI-Testnet-Password";
+
+/// The shared protocol-server HTTP client. The indexer lives on the same
+/// origin in the pinned deployment, so it uses this same pool: one HTTP/2
+/// connection (and one ShadeNet tunnel) serves both instead of one per
+/// client. Callers that need a different timeout set it per request.
+pub fn http_client() -> Result<reqwest::Client, ClientError> {
+    shared_http().map_err(|_| ClientError::ServerError("invalid protocol HTTP transport".into()))
+}
 
 pub fn request(
     chain_id: u64,
@@ -36,11 +68,7 @@ fn build_request(
     {
         return Err(invalid());
     }
-    let http = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(180))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|_| invalid())?;
+    let http = shared_http().map_err(|_| invalid())?;
     let mut request = http.request(method, url.clone());
     if chain_id == 11155111 {
         if let Some(password) = password.filter(|value| !value.is_empty()) {

@@ -42,13 +42,14 @@ resource you control or have permission to poll. Requires authenticated `tor://`
 routing; no wallet credit, prompt content or inference identities are used.
 Disabled by default. See [limits, setup and privacy caveats](docs/COVER_TRAFFIC.md).
 
-## Optional prompt rewriter
+## ShadeNet routing
 
-`config --rewriter-url http://localhost:8012 --rewriter-model qwen3.8-flash-next`
-configures direct normalization with an immediate streamed preview. Saved
-rewrites form a separate target-side history; normal continuations send only
-new user text to the rewriter. Cache misses rewrite unknown historical user
-turns rather than passing them raw. This discloses original text to the rewriter. See [configuration, privacy limits and client display](docs/REWRITER.md).
+`config --relay-url shadenet://127.0.0.1:9403 --shadenet-token TOKEN` sends
+destination HTTPS through a local ShadeNet CONNECT proxy instead of Tor:
+one shared Basic credential, numeric loopback only, remote DNS, verified TLS,
+no direct fallback. Unlike explicit Tor mode there is no per-conversation
+isolation, and cover traffic stays Tor-only. See [ShadeNet](docs/CLI_ZKAPI.md#shadenet)
+and [PRIVACY.md](docs/PRIVACY.md).
 
 ## Delegation for other AI programs (MCP)
 
@@ -57,8 +58,8 @@ It attaches to the running `serve` daemon (never starts, funds or configures
 it) and offers `zkapi_delegate`, one paid, independent frontier-model
 completion per call, plus free `zkapi_list_models`. Delegation requires
 `tor://` routing with `IsolateSOCKSAuth`; each call gets a fresh key and Tor
-identity, never web search. The provider (and any configured rewriter) still
-reads the task, and network anonymity is not guaranteed. Development
+identity, never web search. The provider still reads the task, and network
+anonymity is not guaranteed. Development
 builds only. See [MCP delegation](docs/MCP_DELEGATION.md) and the portable
 agent skill in [skills/zkapi-delegate](skills/zkapi-delegate/SKILL.md).
 

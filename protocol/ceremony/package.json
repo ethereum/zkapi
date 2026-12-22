@@ -1,0 +1,21 @@
+{
+  "name": "zkapi-ceremony",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Phase-2 ceremony tooling for zkapi-v2-concession-v2 (G-SETUP step 4)",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "node build.mjs --check",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "snarkjs": "0.7.5"
+  },
+  "devDependencies": {
+    "esbuild": "0.27.2"
+  }
+}

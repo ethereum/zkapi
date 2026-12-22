@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/cover"
-	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/rewriter"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/config"
 )
 
@@ -31,7 +30,6 @@ func TestVaultProtocolSelection(t *testing.T) {
 }
 func TestLegacyDispatchPreservesProfileAndCommand(t *testing.T) {
 	c := legacySelectionConfig()
-	c.Rewriter = rewriter.Config{URL: "http://localhost:8012", Model: "m"}
 	c.Cover = cover.Config{Rate: 5, Concurrency: 4, URLs: "https://cover.example/static"}
 	for _, args := range [][]string{{"serve", "--model", "example/model"}, {"withdraw", "--public"}, {"config", "--usd", "20"}, {"config", "--setup"}, {"config", "--menu"}} {
 		bin, got, err := legacyDispatchPlan("/private/legacy", true, c, args, "/bundle/bin/zkapi-clientd-concession-tor")

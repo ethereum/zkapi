@@ -102,6 +102,32 @@ fn testnet_http_error(error: reqwest::Error) -> AuthError {
     }
 }
 
+/// Retry an idempotent protocol read through transient transport/5xx
+/// failures. Lease issuance and other non-idempotent operations must never
+/// use this helper.
+async fn retry_idempotent<T, F, Fut>(label: &str, mut call: F) -> Result<T, AuthError>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T, AuthError>>,
+{
+    let mut delay = Duration::from_millis(500);
+    for attempt in 0..4 {
+        match call().await {
+            Ok(value) => return Ok(value),
+            Err(error)
+                if attempt < 3
+                    && matches!(&error, AuthError::Wallet(_) | AuthError::Upstream(_)) =>
+            {
+                tracing::debug!(%error, label, attempt, "idempotent read failed; retrying");
+                tokio::time::sleep(delay).await;
+                delay = (delay * 2).min(Duration::from_secs(4));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    unreachable!("the retry loop returns on its final attempt")
+}
+
 fn oa_key_expiry_covers_lease(key_valid_till: u64, lease_expires_at: u64) -> bool {
     key_valid_till
         .checked_sub(lease_expires_at)
@@ -425,6 +451,9 @@ pub struct RecoverResult {
 struct ActiveOpenRouterLease {
     session_id: String,
     client_request_id: String,
+    /// The exact authorization the server admitted. Reusing it avoids
+    /// rebuilding the request path and quote just to check the budget.
+    request: ApiRequestV2,
     api_key: String,
     openrouter_api_base: String,
     expires_at: u64,
@@ -440,6 +469,8 @@ struct ActiveOpenRouterLease {
 enum PendingLease {
     /// The server's record of the lease.
     Lease(OpenRouterLeaseStatusResponse),
+    /// The exact journaled request was resent and accepted; retire it.
+    Resend(ActiveOpenRouterLease),
     /// The server never admitted the request and never will, or recovery
     /// already settled the state: set the journal aside, if still pending,
     /// into the request archive with this disposition.
@@ -766,7 +797,10 @@ impl AuthService {
         let prepared_withdrawal = load_prepared_withdrawal(&config.state_dir)?;
         // C1: the one process-wide lock of this wallet.
         let wallet_mutex = crate::wallet_lock::WalletLock::for_state_dir(&config.state_dir);
-        let indexer = IndexerClient::new(config.indexer_url.clone());
+        let indexer = IndexerClient::with_timeout(
+            config.indexer_url.clone(),
+            crate::http_pool::rpc_timeout(),
+        );
         Ok(Arc::new(Self {
             paths: RequestPaths::new(&config, indexer.clone()),
             indexer,
@@ -1151,9 +1185,22 @@ impl AuthService {
         request_limit_micro_usd: u128,
     ) -> Result<tokio::sync::MutexGuard<'_, Option<ActiveOpenRouterLease>>, AuthError> {
         use sha3::{Digest, Keccak256};
-        self.ensure_scheme_agreement().await?;
+        let step = |name: &'static str| tracing::debug!("lease step: {name} start");
+        let step_failed = |name: &'static str, error: &AuthError| {
+            tracing::warn!("lease step: {name} failed: {error}");
+        };
+        let traced = |name: &'static str| {
+            step(name);
+        };
+        self.ensure_scheme_agreement().await.map_err(|e| {
+            step_failed("scheme-agreement", &e);
+            e
+        })?;
         let mut slot = self.direct_lease.lock().await;
-        self.oa_check_spending().await?;
+        self.oa_check_spending().await.map_err(|e| {
+            step_failed("check-spending", &e);
+            e
+        })?;
         if let Some(lease) = slot.as_ref() {
             let marker = self.config.state_dir.join("oa-issued-leases").join(format!(
                 "{:x}",
@@ -1169,13 +1216,26 @@ impl AuthService {
                 *slot = None;
             }
         }
+        traced("ensure-lease");
         self.ensure_direct_openrouter_lease(
             &mut slot,
             "oa-single-use",
             Some(request_limit_micro_usd),
         )
-        .await?;
-        let request = self.prepare_direct_lease_request(None).await?;
+        .await
+        .map_err(|e| {
+            step_failed("ensure-lease", &e);
+            e
+        })?;
+        traced("check-request");
+        // The lease was issued for this exact request. Rebuilding it would
+        // repeat the indexer/RPC path and quote reads (and their tunnels)
+        // without adding information.
+        let request = slot
+            .as_ref()
+            .ok_or_else(|| AuthError::Wallet("lease disappeared".into()))?
+            .request
+            .clone();
         self.check_request_budget(&request, request_limit_micro_usd)?;
         let lease = slot
             .as_mut()
@@ -1184,9 +1244,14 @@ impl AuthService {
             .verification
             .as_ref()
             .ok_or_else(|| AuthError::KeyVerification("missing OA key evidence".into()))?;
+        traced("verify-key");
         let outcome = self
             .verify_oa_key(&lease.api_key, lease.expires_at, evidence)
-            .await?;
+            .await
+            .map_err(|e| {
+                step_failed("verify-key", &e);
+                e
+            })?;
         if now_seconds().saturating_add(1) >= lease.expires_at {
             return Err(AuthError::KeyVerification(
                 "key expired during verification".into(),
@@ -1764,6 +1829,54 @@ impl AuthService {
         self.settle_metered_for_withdrawal().await
     }
 
+    /// Retire any server lease that belongs to an archived request at the
+    /// current note state. This covers a recovery that cleared the journal
+    /// after the server accepted a resent request: the lease can remain
+    /// active and hold the state's solvency bound even though no journal is
+    /// left. Only the exact signed archived request is sent, so this cannot
+    /// create new access.
+    async fn retire_archived_leases(&self) -> Result<(), AuthError> {
+        let config = self.config.clone();
+        let wallet_mutex = self.wallet_mutex.clone();
+        let requests = spawn_blocking(move || {
+            let _guard = wallet_mutex
+                .lock()
+                .map_err(|error| AuthError::Wallet(error.to_string()))?;
+            let _lockfile = acquire_wallet_lock(&config.state_dir)?;
+            let wallet = load_wallet(&config)?;
+            Ok::<_, AuthError>(
+                wallet
+                    .archived_requests_at_current_state()?
+                    .into_iter()
+                    .filter_map(|record| record.journal.prepared_request)
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .await?;
+        for request in requests {
+            let Some(lease) = self
+                .fetch_optional_direct_lease_status(&request.client_request_id)
+                .await?
+            else {
+                continue;
+            };
+            match lease.status.as_str() {
+                "active" | "retiring" | "disabled" | "revoking" => {
+                    tracing::debug!(
+                        client_request_id = %request.client_request_id,
+                        "recovery: retiring an archived server lease"
+                    );
+                    self.retire_direct_request(&request).await?;
+                }
+                "finalized" => {
+                    let _ = self.recover().await?;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// `settle_for_withdrawal` after any pending ticket is finished; a
     /// ticket purchase calls it (under its purchase lock) to retire the
     /// metered lease holding the state.
@@ -1790,10 +1903,30 @@ impl AuthService {
                 // the retryable prompt-free proof remains in the wallet
                 // journal. Use it to retire or recover the authoritative
                 // server-side lease.
+                tracing::debug!("recovery: preparing saved lease request");
                 let request = self.prepare_direct_lease_request(None).await?;
+                tracing::debug!("recovery: saved lease request prepared");
                 let lease = match self.find_direct_lease_for_withdrawal(&request).await? {
-                    PendingLease::Lease(lease) => lease,
+                    PendingLease::Lease(lease) => {
+                        tracing::debug!(status = %lease.status, "recovery: found server lease");
+                        lease
+                    }
+                    PendingLease::Resend(lease) => {
+                        tracing::debug!("recovery: retiring the resent journaled lease");
+                        self.retire_direct_openrouter_lease(&lease.client_request_id)
+                            .await?;
+                        let status = self.status().await?;
+                        if status.pending_request {
+                            return Err(AuthError::PendingRequest);
+                        }
+                        return Ok(status);
+                    }
                     PendingLease::SetAside(disposition) => {
+                        let status = self.status().await?;
+                        if !status.pending_request {
+                            return Ok(status);
+                        }
+                        tracing::debug!(disposition, "recovery: setting aside local proof");
                         tracing::warn!(
                             client_request_id = %request.client_request_id,
                             disposition,
@@ -1831,6 +1964,12 @@ impl AuthService {
                         )));
                     }
                 }
+            } else {
+                // A previous recovery may have cleared the journal after the
+                // server accepted the resent request. The lease can still be
+                // active and hold the note state's solvency bound, so retire
+                // any such archived request before declaring readiness.
+                self.retire_archived_leases().await?;
             }
         } else if self.status().await?.pending_request {
             let recovered = self.recover().await?;
@@ -1857,13 +1996,17 @@ impl AuthService {
         const ATTEMPTS: usize = 3;
         let client_request_id = &request.client_request_id;
         for attempt in 0..ATTEMPTS {
+            tracing::debug!(attempt, "recovery: checking server lease status");
             if let Some(lease) = self
                 .fetch_optional_direct_lease_status(client_request_id)
                 .await?
             {
+                tracing::debug!(status = %lease.status, "recovery: server lease found");
                 return Ok(PendingLease::Lease(lease));
             }
+            tracing::debug!(attempt, "recovery: fetching request recovery record");
             let recovery = self.fetch_request_recovery(client_request_id).await?;
+            tracing::debug!(attempt, nullifier_status = %recovery.nullifier_status, has_response = recovery.request_response.is_some(), "recovery: request recovery record");
             if recovery.request_response.is_some() || recovery.nullifier_status == "finalized" {
                 let recovered = self.recover().await?;
                 if recovered.recovered || !recovered.wallet.pending_request {
@@ -1879,9 +2022,24 @@ impl AuthService {
                     recovery.status, recovery.nullifier_status
                 )));
             }
-            let nullifier_recovery = self
+            let nullifier_recovery = match self
                 .fetch_nullifier_recovery(&request.public_inputs.request_nullifier)
-                .await?;
+                .await
+            {
+                Ok(recovery) => {
+                    tracing::debug!(
+                        status = %recovery.status,
+                        nullifier_status = %recovery.nullifier_status,
+                        has_response = recovery.request_response.is_some(),
+                        "recovery: nullifier recovery record"
+                    );
+                    recovery
+                }
+                Err(error) => {
+                    tracing::debug!(%error, "recovery: nullifier recovery failed");
+                    return Err(error);
+                }
+            };
             if nullifier_recovery.request_response.is_some() {
                 // The server finalized another request at this state, for
                 // example one set aside into the archive after an unsigned
@@ -1924,6 +2082,26 @@ impl AuthService {
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
         }
+        // The server has no record and the nullifier is unknown, so the
+        // request may simply never have arrived. Resend the exact journaled
+        // bytes: the server deduplicates by client_request_id/nullifier, so
+        // this is not a new issuance and cannot double-spend the state. If it
+        // is accepted, the caller retires the resulting lease; if not, fall
+        // back to the vault-root witness before setting anything aside.
+        tracing::debug!("recovery: resending the saved lease request");
+        match self
+            .issue_direct_openrouter_lease("recovery".to_string(), None)
+            .await
+        {
+            Ok(lease) => return Ok(PendingLease::Resend(lease)),
+            Err(error) => {
+                if !self.status().await?.pending_request {
+                    tracing::debug!("recovery: the saved request was recovered while resending");
+                    return Ok(PendingLease::SetAside("recovered_by_resend"));
+                }
+                tracing::warn!(%error, "recovery: resending the saved lease request failed");
+            }
+        }
         // Unsigned 'unknown' readings alone never set a journal aside, here
         // or after stale_root: the pinned vault is the first witness.
         self.require_moved_vault_root(request).await?;
@@ -1936,16 +2114,23 @@ impl AuthService {
     /// forged reply), so it stays pending and the next lease attempt resends
     /// it unchanged. An unreadable root keeps it too.
     async fn require_moved_vault_root(&self, request: &ApiRequestV2) -> Result<(), AuthError> {
+        tracing::debug!("recovery: reading vault root");
         match self.vault_current_root().await {
-            Ok(root) if root != request.public_inputs.active_root => Ok(()),
+            Ok(root) if root != request.public_inputs.active_root => {
+                tracing::debug!("recovery: vault root moved; safe to set aside");
+                Ok(())
+            }
             Ok(_) => Err(AuthError::LeasePending(format!(
                 "request {} is unknown to the server, but the vault still has its root; the saved authorization is preserved and the next request resends it",
                 request.client_request_id
             ))),
-            Err(error) => Err(AuthError::LeasePending(format!(
-                "request {} is unknown to the server, but the vault root could not be read ({error}); the saved authorization is preserved",
-                request.client_request_id
-            ))),
+            Err(error) => {
+                tracing::debug!(%error, "recovery: vault root unavailable");
+                Err(AuthError::LeasePending(format!(
+                    "request {} is unknown to the server, but the vault root could not be read ({error}); the saved authorization is preserved",
+                    request.client_request_id
+                )))
+            }
         }
     }
 
@@ -2039,7 +2224,25 @@ impl AuthService {
         // next lease request. The resulting child key stays in memory and is
         // reused for this OA chat until its provider-enforced expiration, an
         // explicit settlement, credit exhaustion, or a key rejection.
-        let _ = self.recover().await?;
+        //
+        // A transient recovery-read failure must not fail the chat: when a
+        // journal exists, `issue_direct_openrouter_lease` resends its exact
+        // signed bytes, which is the authoritative idempotent recovery path.
+        // Real wallet-integrity errors still stop here.
+        match self.recover().await {
+            Ok(_) => {}
+            Err(
+                error @ (AuthError::Upstream(_)
+                | AuthError::LeasePending(_)
+                | AuthError::PendingRequest),
+            ) => {
+                tracing::warn!(
+                    %error,
+                    "recovery read failed; deferring to the saved lease request"
+                );
+            }
+            Err(error) => return Err(error),
+        }
         *lease_slot = Some(
             self.issue_direct_openrouter_lease(session_id.to_string(), request_limit_micro_usd)
                 .await?,
@@ -2334,6 +2537,12 @@ impl AuthService {
         let mut reconciled_lost_key = false;
         let mut refreshed_native_quote = false;
         loop {
+            // Never discover a queued/dead tunnel on the non-idempotent
+            // lease POST. The idempotent preflight waits for a usable
+            // protocol connection first; a failure here means no lease was
+            // sent and, importantly, no journal was written, so it is safe
+            // to retry without recovery.
+            crate::oa_native::ensure_protocol_connection(&self.config).await?;
             let request = self
                 .prepare_direct_lease_request(request_limit_micro_usd)
                 .await?;
@@ -2350,15 +2559,28 @@ impl AuthService {
                 ),
             )?
             .json(&request)
+            .timeout(crate::http_pool::rpc_timeout())
             .send()
             .await
-            .map_err(|error| AuthError::Wallet(error.to_string()))?;
+            .map_err(|error| {
+                // The exact signed request is journaled. A lost reply may
+                // still have been accepted, so this is pending settlement,
+                // not a wallet failure: the daemon's recovery path can
+                // safely resend these identical bytes or retire the lease.
+                AuthError::LeasePending(format!(
+                    "lease request transport failed; saved authorization preserved: {error}"
+                ))
+            })?;
             let response = zkapi_client::testnet_auth::check_response(response)?;
             let status = response.status();
             let body = response
                 .text()
                 .await
-                .map_err(|error| AuthError::Wallet(error.to_string()))?;
+                .map_err(|error| {
+                    AuthError::LeasePending(format!(
+                        "lease response was interrupted; saved authorization preserved: {error}"
+                    ))
+                })?;
             if status.is_success() {
                 return self.parse_direct_openrouter_lease(&request, session_id, &body);
             }
@@ -2548,7 +2770,7 @@ impl AuthService {
                 self.config.protocol_server_url.trim_end_matches('/')
             ),
         )?
-        .timeout(Duration::from_secs(15))
+        .timeout(crate::http_pool::rpc_timeout())
         .json(request)
         .send()
         .await;
@@ -2558,7 +2780,11 @@ impl AuthService {
                 let body = response
                     .text()
                     .await
-                    .map_err(|error| AuthError::Wallet(error.to_string()))?;
+                    .map_err(|error| {
+                        AuthError::LeasePending(format!(
+                            "recovery lease response was interrupted: {error}"
+                        ))
+                    })?;
                 let lease =
                     self.parse_direct_openrouter_lease(request, "oa-recovery-only".into(), &body)?;
                 if let Some(evidence) = lease.verification.as_ref() {
@@ -2657,6 +2883,7 @@ impl AuthService {
         Ok(ActiveOpenRouterLease {
             session_id,
             client_request_id: lease.client_request_id,
+            request: request.clone(),
             api_key: lease.api_key,
             openrouter_api_base: lease.openrouter_api_base,
             expires_at: lease.expires_at,
@@ -2705,8 +2932,9 @@ impl AuthService {
         if api_key.is_empty() || expires_at <= now_seconds() {
             return Err(AuthError::KeyVerification("key is empty or expired".into()));
         }
-        // Each attempt has fresh TLS state. Use a bounded verifier timeout;
-        // transport failure is availability evidence, never successful verification.
+        // Each attempt has fresh TLS state: the verifier sees a provider key,
+        // so its connection must not link leases. Use a bounded timeout;
+        // transport failure is availability evidence, never verification.
         let response = fresh_private_http()?
             .post(format!("{expected_verifier}/submit_key"))
             .timeout(Duration::from_secs(5))
@@ -2879,6 +3107,10 @@ impl AuthService {
             }
             // C3, C4, C5 before any proof work.
             wallet.check_request_allowed()?;
+            // A previous request may have been archived after the server
+            // attested it expired/superseded unaccepted. That releases the
+            // state's one-bound restriction so a new budget can proceed.
+            wallet.release_expired_unaccepted_bound()?;
             let state = wallet.state().ok_or(AuthError::NoActiveNote)?;
             let note_id = state.note_id;
             let bound_at_state = state.bound_at_state;
@@ -2914,8 +3146,15 @@ impl AuthService {
                 }
             }
             let leaf = wallet.current_note_leaf().ok_or(AuthError::NoActiveNote)?;
+            // Run the path first, then the quote. They share the protocol
+            // and RPC origins; running their first requests concurrently
+            // makes reqwest open two HTTP/2 connections per origin (two
+            // ShadeNet tunnels) before either is ready to coalesce streams.
+            // Sequential setup uses one tunnel per origin, which is worth
+            // more than the overlap: a second tunnel can exhaust the
+            // session book and force a 20-70s new-book proof.
             let (active_root, siblings) =
-                runtime.block_on(async move { paths.path(note_id, &leaf).await })?;
+                runtime.block_on(async { paths.path(note_id, &leaf).await })?;
             let mut solvency_bound = wallet.configured_solvency_bound();
             let authorization = if config.billing_asset == "native_eth" {
                 let quote = runtime.block_on(crate::oa_native::verified_quote(&config))?;
@@ -2966,6 +3205,7 @@ impl AuthService {
                     ),
                 )?
                 .json(&request)
+                .timeout(crate::http_pool::rpc_timeout())
                 .send()
                 .await
                 .map_err(|_| AuthError::PendingRequest)?;
@@ -3106,50 +3346,58 @@ impl AuthService {
         &self,
         client_request_id: &str,
     ) -> Result<Option<OpenRouterLeaseStatusResponse>, AuthError> {
-        let response = zkapi_client::testnet_auth::request(
-            self.config.chain_id,
-            &self.config.protocol_server_url,
-            reqwest::Method::GET,
-            format!(
-                "{}/v2/openrouter/leases/{client_request_id}",
-                self.config.protocol_server_url.trim_end_matches('/')
-            ),
-        )?
-        .send()
-        .await
-        .map_err(|error| AuthError::Wallet(error.to_string()))?;
-        if response.status() == reqwest::StatusCode::NOT_FOUND {
-            return Ok(None);
-        }
-        let response = response.error_for_status().map_err(testnet_http_error)?;
-        response
-            .json()
+        retry_idempotent("lease status", || async {
+            let response = zkapi_client::testnet_auth::request(
+                self.config.chain_id,
+                &self.config.protocol_server_url,
+                reqwest::Method::GET,
+                format!(
+                    "{}/v2/openrouter/leases/{client_request_id}",
+                    self.config.protocol_server_url.trim_end_matches('/')
+                ),
+            )?
+            .timeout(crate::http_pool::rpc_timeout())
+            .send()
             .await
-            .map(Some)
-            .map_err(|error| AuthError::Serialization(error.to_string()))
+            .map_err(|error| AuthError::Wallet(error.to_string()))?;
+            if response.status() == reqwest::StatusCode::NOT_FOUND {
+                return Ok(None);
+            }
+            let response = response.error_for_status().map_err(testnet_http_error)?;
+            response
+                .json()
+                .await
+                .map(Some)
+                .map_err(|error| AuthError::Serialization(error.to_string()))
+        })
+        .await
     }
 
     async fn fetch_request_recovery(
         &self,
         client_request_id: &str,
     ) -> Result<RecoveryResponseV2, AuthError> {
-        zkapi_client::testnet_auth::request(
-            self.config.chain_id,
-            &self.config.protocol_server_url,
-            reqwest::Method::GET,
-            format!(
-                "{}/v2/requests/{client_request_id}",
-                self.config.protocol_server_url.trim_end_matches('/')
-            ),
-        )?
-        .send()
+        retry_idempotent("request recovery", || async {
+            zkapi_client::testnet_auth::request(
+                self.config.chain_id,
+                &self.config.protocol_server_url,
+                reqwest::Method::GET,
+                format!(
+                    "{}/v2/requests/{client_request_id}",
+                    self.config.protocol_server_url.trim_end_matches('/')
+                ),
+            )?
+            .timeout(crate::http_pool::rpc_timeout())
+            .send()
+            .await
+            .map_err(|error| AuthError::Wallet(error.to_string()))?
+            .error_for_status()
+            .map_err(testnet_http_error)?
+            .json()
+            .await
+            .map_err(|error| AuthError::Serialization(error.to_string()))
+        })
         .await
-        .map_err(|error| AuthError::Wallet(error.to_string()))?
-        .error_for_status()
-        .map_err(testnet_http_error)?
-        .json()
-        .await
-        .map_err(|error| AuthError::Serialization(error.to_string()))
     }
 
     async fn fetch_nullifier_recovery(
@@ -3191,6 +3439,7 @@ impl AuthService {
         let client_request_id = &request.client_request_id;
         let deadline = Instant::now() + DIRECT_LEASE_RETIRE_MAX_WAIT;
         let status = loop {
+            tracing::debug!("recovery: posting lease retirement");
             let response = zkapi_client::testnet_auth::request(
                 self.config.chain_id,
                 &self.config.protocol_server_url,
@@ -3201,15 +3450,25 @@ impl AuthService {
                 ),
             )?
             .json(&request)
+            .timeout(crate::http_pool::rpc_timeout())
             .send()
             .await
-            .map_err(|error| AuthError::Wallet(error.to_string()))?;
+            .map_err(|error| {
+                AuthError::LeasePending(format!(
+                    "lease retirement transport failed; saved authorization preserved: {error}"
+                ))
+            })?;
             let response = zkapi_client::testnet_auth::check_response(response)?;
             let http_status = response.status();
+            tracing::debug!(%http_status, "recovery: lease retirement response");
             let body = response
                 .text()
                 .await
-                .map_err(|error| AuthError::Wallet(error.to_string()))?;
+                .map_err(|error| {
+                    AuthError::LeasePending(format!(
+                        "lease retirement response was interrupted: {error}"
+                    ))
+                })?;
             if http_status.is_success() {
                 break serde_json::from_str::<OpenRouterLeaseStatusResponse>(&body)
                     .map_err(|error| AuthError::Serialization(error.to_string()))?;
@@ -3606,42 +3865,22 @@ impl AuthService {
     }
 
     async fn vault_eth_call(&self, data: &str) -> Result<String, AuthError> {
-        let rpc_url = self.config.demo_rpc_url.as_ref().ok_or_else(|| {
-            AuthError::InvalidInput(
-                "deployment does not advertise an RPC URL for withdrawal confirmation".to_string(),
-            )
-        })?;
-        let response = fresh_private_http()?
-            .post(rpc_url)
-            .json(&serde_json::json!({
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "eth_call",
-                "params": [{
-                    "to": format_felt_address(&self.config.contract_address),
-                    "data": data,
-                }, "latest"],
-            }))
-            .send()
-            .await
-            .map_err(|error| AuthError::Wallet(format!("RPC call failed: {error}")))?;
-        let status = response.status();
-        let payload: Value = response
-            .json()
-            .await
-            .map_err(|error| AuthError::Wallet(format!("invalid RPC response: {error}")))?;
-        if !status.is_success() || payload.get("error").is_some() {
-            return Err(AuthError::Wallet(format!(
-                "RPC eth_call failed: {}",
-                payload
-                    .get("error")
-                    .cloned()
-                    .unwrap_or_else(|| Value::String(status.to_string()))
-            )));
-        }
-        payload
-            .get("result")
-            .and_then(Value::as_str)
+        // Use the same retrying/failover candidate list as the quote path:
+        // recovery's vault-root witness must not depend on one RPC endpoint.
+        tracing::debug!("vault_eth_call: calling rpc");
+        let result = crate::oa_native::rpc(
+            &self.config,
+            "eth_call",
+            serde_json::json!([{
+                "to": format_felt_address(&self.config.contract_address),
+                "data": data,
+            }, "latest"]),
+        )
+        .await;
+        tracing::debug!(ok = result.is_ok(), "vault_eth_call: rpc returned");
+        let result = result.map_err(|error| AuthError::Wallet(format!("RPC eth_call failed: {error}")))?;
+        result
+            .as_str()
             .map(str::to_string)
             .ok_or_else(|| AuthError::Wallet("RPC eth_call omitted result".to_string()))
     }
@@ -4366,24 +4605,28 @@ async fn nullifier_recovery(
     config: &AuthConfig,
     nullifier: &Felt252,
 ) -> Result<RecoveryResponseV2, AuthError> {
-    zkapi_client::testnet_auth::request(
-        config.chain_id,
-        &config.protocol_server_url,
-        reqwest::Method::GET,
-        format!(
-            "{}/v2/nullifiers/{}",
-            config.protocol_server_url.trim_end_matches('/'),
-            nullifier
-        ),
-    )?
-    .send()
+    retry_idempotent("nullifier recovery", || async {
+        zkapi_client::testnet_auth::request(
+            config.chain_id,
+            &config.protocol_server_url,
+            reqwest::Method::GET,
+            format!(
+                "{}/v2/nullifiers/{}",
+                config.protocol_server_url.trim_end_matches('/'),
+                nullifier
+            ),
+        )?
+        .timeout(crate::http_pool::rpc_timeout())
+        .send()
+        .await
+        .map_err(|error| AuthError::Wallet(error.to_string()))?
+        .error_for_status()
+        .map_err(testnet_http_error)?
+        .json()
+        .await
+        .map_err(|error| AuthError::Serialization(error.to_string()))
+    })
     .await
-    .map_err(|error| AuthError::Wallet(error.to_string()))?
-    .error_for_status()
-    .map_err(testnet_http_error)?
-    .json()
-    .await
-    .map_err(|error| AuthError::Serialization(error.to_string()))
 }
 
 async fn fetch_json<T>(url: &str) -> Result<T, String>

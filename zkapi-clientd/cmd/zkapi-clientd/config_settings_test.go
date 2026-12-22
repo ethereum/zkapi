@@ -9,7 +9,6 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/rewriter"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/config"
 )
 
@@ -24,17 +23,17 @@ func TestConfigSettingsAtomicPreservationAndStatus(t *testing.T) {
 			t.Fatalf("handled=%v err=%v", ok, err)
 		}
 	}
-	apply("--relay-url", "tor://127.0.0.1:19050", "--model", "provider/model", "--rewriter-url", "http://localhost:8012", "--rewriter-model", "qwen3.8-flash-next", "--rewriter-api-key-env", "EDITOR_KEY_TEST", "--cover-urls", "https://controlled.example/cover")
+	apply("--relay-url", "tor://127.0.0.1:19050", "--model", "provider/model", "--cover-urls", "https://controlled.example/cover")
 	next, err := config.Load(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if next.APIKey != c.APIKey || next.ManagementToken != c.ManagementToken || next.ZKAPI != c.ZKAPI || next.Cover.Rate != 5 || next.Rewriter.APIKey != "private-test-secret" {
+	if next.APIKey != c.APIKey || next.ManagementToken != c.ManagementToken || next.ZKAPI != c.ZKAPI || next.Cover.Rate != 5 {
 		t.Fatal("settings/credentials changed")
 	}
-	apply("--rewriter-notice", "metadata", "--cover-rate", "1")
+	apply("--cover-rate", "1")
 	changed, _ := config.Load(dir)
-	if changed.Rewriter.APIKey != next.Rewriter.APIKey || changed.Rewriter.URL != next.Rewriter.URL || changed.Cover.URLs != next.Cover.URLs {
+	if changed.Cover.URLs != next.Cover.URLs {
 		t.Fatal("partial edit erased settings")
 	}
 	var jsonOut bytes.Buffer
@@ -46,7 +45,7 @@ func TestConfigSettingsAtomicPreservationAndStatus(t *testing.T) {
 		t.Fatal("bare config not pretty JSON")
 	}
 	apply("--status")
-	for _, s := range []string{"vault_protocol", "provider/model", "qwen3.8-flash-next", "cover", "tor://127.0.0.1:19050"} {
+	for _, s := range []string{"vault_protocol", "provider/model", "cover", "tor://127.0.0.1:19050"} {
 		if !strings.Contains(out.String(), s) {
 			t.Fatal("missing status", s)
 		}
@@ -55,7 +54,7 @@ func TestConfigSettingsAtomicPreservationAndStatus(t *testing.T) {
 		t.Fatal("editor secret/endpoint echoed")
 	}
 	before, _ := os.ReadFile(filepath.Join(dir, "config.json"))
-	for _, args := range [][]string{{"--model", "provider/new", "--cover-rate", "99"}, {"--vault-protocol", "concession", "--model", "provider/new"}, {"--clear-rewriter", "--rewriter-model", "new"}, {"--status", "--model", "provider/new"}, {"--model", ""}, {"--rewriter-api-key-env", "MISSING_TEST_KEY"}, {"--model", "provider/new", "--usd", "20"}} {
+	for _, args := range [][]string{{"--model", "provider/new", "--cover-rate", "99"}, {"--vault-protocol", "concession", "--model", "provider/new"}, {"--status", "--model", "provider/new"}, {"--model", ""}, {"--model", "provider/new", "--usd", "20"}} {
 		if _, err := runConfigSettings(dir, args, &out); err == nil {
 			t.Fatal("accepted invalid edit", args)
 		}
@@ -64,7 +63,7 @@ func TestConfigSettingsAtomicPreservationAndStatus(t *testing.T) {
 			t.Fatal("partial write on error")
 		}
 	}
-	apply("--clear-rewriter", "--clear-cover", "--clear-model", "--relay-url", c.RelayURL)
+	apply("--clear-cover", "--clear-model", "--relay-url", c.RelayURL)
 	restored, _ := config.Load(dir)
 	if restored != c {
 		t.Fatal("clear changed unrelated settings")
@@ -84,7 +83,6 @@ func TestConfigSettingsAtomicPreservationAndStatus(t *testing.T) {
 func TestConfigDisplayRedactionAndAbsentProfile(t *testing.T) {
 	dir, c := startTestConfig(t)
 	next := c
-	next.Rewriter = rewriter.Config{URL: "https://editor.example/private-path-secret", Model: "editor", APIKey: "editor-secret", Notice: "reasoning"}
 	next.ZKAPI.RequestLimitMicroUSD = 9007199254740993
 	if err := config.Update(dir, c, next); err != nil {
 		t.Fatal(err)

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,75 @@ func (b *lifecycleBudget) ModelRequestBudget(_ context.Context, model string) (u
 func (b *lifecycleBudget) MinimumDeposit() (uint64, error) { return max(b.minimum, 1), nil }
 func (b *lifecycleBudget) NativeUSDQuote(context.Context) (zkapi.NativeUSDQuote, error) {
 	return zkapi.NativeUSDQuote{Asset: "native_eth", UnitsPerETH: 1_000_000_000, Decimals: 8, Answer: "200000000000", ExpiresAt: uint64(time.Now().Unix() + 600)}, nil
+}
+
+func TestRetryFundingUntilReady(t *testing.T) {
+	old := fundingRetryBase
+	fundingRetryBase = time.Millisecond
+	defer func() { fundingRetryBase = old }()
+	ui := &noninteractiveSetup{out: io.Discard}
+
+	calls := 0
+	if err := retryFundingUntilReady(context.Background(), ui, func(context.Context) error {
+		calls++
+		if calls < 3 {
+			return &zkapi.Error{Status: 502, Code: "companion_unavailable"}
+		}
+		return nil
+	}); err != nil || calls != 3 {
+		t.Fatalf("transient retry: calls=%d err=%v", calls, err)
+	}
+
+	calls = 0
+	permanent := &zkapi.Error{Status: 400, Code: "invalid_input"}
+	if err := retryFundingUntilReady(context.Background(), ui, func(context.Context) error {
+		calls++
+		return permanent
+	}); !errors.Is(err, permanent) || calls != 1 {
+		t.Fatalf("permanent error retried: calls=%d err=%v", calls, err)
+	}
+}
+
+func TestTransientFundingErrorClassification(t *testing.T) {
+	transient := []error{
+		&zkapi.Error{Status: 502, Code: "companion_unavailable"},
+		&zkapi.Error{Status: 409, Code: "wallet_busy"},
+		&managementError{message: "payment RPC unavailable; retry the saved funding attempt", scope: "withdrawal"},
+		&managementError{message: "The wallet companion could not be reached or timed out", scope: "withdrawal"},
+	}
+	for _, err := range transient {
+		if !transientFundingError(err) {
+			t.Errorf("not transient: %v", err)
+		}
+	}
+	permanent := []error{
+		&zkapi.Error{Status: 400, Code: "invalid_input"},
+		&managementError{message: "companion deployment mismatch", scope: "withdrawal"},
+		&managementError{message: "a private withdrawal is reserved", scope: "withdrawal"},
+	}
+	for _, err := range permanent {
+		if transientFundingError(err) {
+			t.Errorf("unexpectedly transient: %v", err)
+		}
+	}
+}
+
+func TestWaitSetupWalletRecoversInterruptedLease(t *testing.T) {
+	f := newWizardFixture()
+	f.ready = func(call int) zkapi.WalletReadiness {
+		if call == 1 {
+			return zkapi.WalletReadiness{HasNote: true, PendingRequest: true}
+		}
+		return zkapi.WalletReadiness{HasNote: true}
+	}
+	recoveries := 0
+	ready, err := waitSetupWallet(context.Background(), f, &fundingWizardUI{}, func(context.Context) error { return nil }, func(context.Context) error {
+		recoveries++
+		return nil
+	})
+	if err != nil || !ready.HasNote || recoveries != 1 {
+		t.Fatalf("ready=%+v recoveries=%d err=%v", ready, recoveries, err)
+	}
 }
 
 func TestServeRecommendationUsesModelAndGasWithoutApproving(t *testing.T) {

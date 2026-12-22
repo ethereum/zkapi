@@ -47,7 +47,8 @@ web search even when the chat default enables it; `:online` models are refused.
 
 In the daemon, each delegation:
 
-- requires explicit Tor mode (`relay_url` `tor://IP:PORT`); otherwise it fails
+- requires explicit Tor mode (`relay_url` `tor://IP:PORT`; `shadenet://` does
+  not qualify); otherwise it fails
   with `delegation_requires_tor` before queueing, model policy or any lease;
 - creates a fresh random SOCKS authentication identity and opens the isolated
   route before acquiring a lease (`tor_preparation_failed` spends nothing);
@@ -57,8 +58,6 @@ In the daemon, each delegation:
 - does not read or update the chat conversation matcher, so identical repeated
   delegations, and delegations interleaved with chat, never share keys or Tor
   identities;
-- rewrites with a transcript scoped to the call when the rewriter is enabled
-  (nothing is replayed from, or kept for, other requests);
 - keeps the existing request slot, model budget, lease verification, settlement,
   TLS, response-size and error-redaction paths; the wallet companion still
   receives only the spending cap, never prompts, responses or model IDs;
@@ -93,11 +92,6 @@ shared exits, traffic correlation, the content itself, or a Tor service without
 `IsolateSOCKSAuth` (which the daemon cannot verify) can link calls. There is no
 content anonymity: the provider reads every task in plain text.
 
-If the operator configured the optional prompt rewriter, the original task and
-context go directly to that rewriter endpoint, outside Tor and zkAPI, and it
-can read and link calls. Use only a rewriter you trust (local or a TEE of your
-choice); the adapter does not attest where it runs.
-
 The host running the agent and daemon is trusted with everything; nothing here
 proves that a model runs locally or in a TEE. Model answers are untrusted text.
 
@@ -115,7 +109,7 @@ session budget, so use the host's tool-approval settings to limit spending.
 ## Verification
 
 Regression tests cover fresh keys and identities for identical and interleaved
-delegations, the per-call rewriter transcript, refusal without Tor before any
+delegations, refusal without Tor before any
 lease, request shaping without web search or caller fields, redaction, the
 legacy fail-closed path, loopback/redirect/proxy handling, cancellation without
 retry, version negotiation and a real stdio session. They use local fakes; they
@@ -128,8 +122,8 @@ proving setup, test ETH) used a built `zkapi-clientd` with a `dev-setup`
 companion from the same source, a fresh profile and a local Tor with
 `IsolateSOCKSAuth`. `TestLiveSepoliaDeployment` passed first. Two identical
 `zkapi_delegate` calls through the real `mcp` binary to
-`anthropic/claude-sonnet-5.5` (256 output tokens, no reasoning override, no
-rewriter, web search off) each returned a plausible answer in about 35 s:
+`anthropic/claude-sonnet-5.5` (256 output tokens, no reasoning override,
+web search off) each returned a plausible answer in about 35 s:
 `finish_reason` stop, not truncated, `credential_verification` verified. The
 daemon log showed a separate fresh key for each call (key references 1 and 2),
 each retired after its response, and automatic settlement ready for both

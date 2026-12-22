@@ -1,0 +1,21 @@
+{
+  "circuit_id": "zkapi-v2-concession-v2",
+  "setup_id": "mpc-1",
+  "index": 1,
+  "name": "Mingye Chen",
+  "email": "mingye.chen@colorado.edu",
+  "accepted_at": "2026-12-21T23:33:49.255Z",
+  "snarkjs_version": "0.7.5",
+  "circuits": {
+    "request": {
+      "contribution_hash": "e8a1f1b330f3dca966cd3fc0cefee0b1ee7d58ee322487fab569858f09342190edfd1eee577549833e4ef598069e991831250237207cf8e5a7ddd23685cde4f2",
+      "zkey_sha256": "b15ee488f9e10fff7fbbe7ba085216be8a4dfce30a7f08ab5d8b6d6c79651acc",
+      "previous_zkey_sha256": "ea353a16586bda7463390fb596d3f0ff9afa1f1d5b42c3e02938327d571478e2"
+    },
+    "withdrawal": {
+      "contribution_hash": "8e679b02de95f148a8103bb0539c16b67880fabbbc9f0b72761438a36a88284c86352a33c0a0a61febd85525349c07bd24809d664ea863371a5ce209a2baf780",
+      "zkey_sha256": "5c1d7d39c4430fff9bde5b6168db4cf850f162cc2fba5961acc44e274d67a686",
+      "previous_zkey_sha256": "aadabf74af50de39bbd4a688dfcdb7c6695b95a33b290e2401505f37dd734dc9"
+    }
+  }
+}

@@ -34,7 +34,7 @@ func TestInitializeNetworkProxySelection(t *testing.T) {
 
 func TestOnlyConfigAndServeCommandsAreAvailable(t *testing.T) {
 	t.Setenv("ZKAPI_CLIENTD_CONFIG_DIR", filepath.Join(t.TempDir(), "profile"))
-	for _, command := range []string{"tickets", "init", "start", "fund", "withdraw", "status", "api-key", "set-model", "set-rewriter", "set-cover", "set-vault-protocol"} {
+	for _, command := range []string{"tickets", "init", "start", "fund", "withdraw", "status", "api-key", "set-model", "set-cover", "set-vault-protocol"} {
 		if err := run([]string{command}); err == nil {
 			t.Fatalf("accepted removed command %s", command)
 		}

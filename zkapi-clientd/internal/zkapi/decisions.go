@@ -1,14 +1,11 @@
 package zkapi
 
-// Pi operator, patch 9 (zkapi/scripts/build-client.sh copies this file into
-// a scratch copy of zkapi-clientd; zkapi/ stays unmodified).
-//
-// Decide sends one OpenRouter Decisions API request (Jev, which Pi's Decision Hook
-// guard asks about every tool call) with a zkAPI key, the way Complete does
-// for chat completions: the request slot, a lease from the private note, the
-// Tor-routed inference client, and the same key release and settlement. So
-// Decision Hook checks are paid from the note and are not tied to the user's own
-// OpenRouter account.
+// Decide sends one OpenRouter Decisions API request with a zkAPI key, the way
+// Complete does for chat completions: the request slot, a lease from the
+// private note, the configured inference transport, and the same key release
+// and settlement. Structured-decision models read a state object and answer
+// typed questions instead of generating text; the caller's JSON body is
+// forwarded unchanged.
 
 import (
 	"bytes"
@@ -22,13 +19,14 @@ import (
 	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/relay"
 )
 
-// DecisionsBudgetModel prices the lease of a Decisions request: the catalog
-// lists Jev only as typesafe/jev-router (the smallest reviewed cap, $1).
+// DecisionsBudgetModel prices the lease of a Decisions request: OpenRouter's
+// catalog lists the decisions router as typesafe/jev-router, whose reviewed
+// cap is the $1 envelope.
 const DecisionsBudgetModel = "typesafe/jev-router"
 
 // decisionsTorIdentity keeps Decisions requests on their own Tor circuit,
 // apart from conversations (each conversation has its own identity).
-const decisionsTorIdentity = "pi-decision-hook"
+const decisionsTorIdentity = "zkapi-decisions"
 
 // DecisionsURL is the Decisions endpoint next to the inference base
 // (https://openrouter.ai/api/v1 → https://openrouter.ai/api/alpha/decisions).
@@ -64,6 +62,9 @@ func (c *Client) Decide(ctx context.Context, body json.RawMessage) (*http.Respon
 			release()
 		}
 	}()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	budgetBody, _ := json.Marshal(map[string]string{"model": DecisionsBudgetModel})
 	lease, err := c.waitForLease(ctx, budgetBody, true)
 	if err != nil {
@@ -87,6 +88,14 @@ func (c *Client) Decide(ctx context.Context, body json.RawMessage) (*http.Respon
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	response, err := c.inference.Do(req)
+	if response != nil {
+		response.Header.Del("X-OA-Verification-Status")
+		response.Header.Del("X-OA-Verification-Detail")
+		response.Header.Set("X-OA-Verification-Status", lease.VerificationStatus)
+		if lease.VerificationStatus == "verifier-unavailable" {
+			response.Header.Set("X-OA-Verification-Detail", lease.VerificationDetail)
+		}
+	}
 	if err != nil {
 		c.cachedLease = nil
 		if ctx.Err() != nil {
@@ -96,6 +105,7 @@ func (c *Client) Decide(ctx context.Context, body json.RawMessage) (*http.Respon
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		c.cachedLease = nil
+		diagnoseProviderRejection(ctx, response)
 	}
 	response.Body = holdResponseSlotResult(ctx, response.Body, func(complete bool) {
 		if !complete {

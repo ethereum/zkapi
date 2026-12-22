@@ -25,6 +25,9 @@ while IFS= read -r path; do
       source="$oa_dir/pkg/${path#internal/}" ;;
     *) source="$here/$path" ;;
   esac
+  # Current-tree rewriter files are kept as .tmpl sources so the current
+  # module no longer contains that code; the legacy engine still needs them.
+  if [ -f "$source.tmpl" ]; then source="$source.tmpl"; fi
   mkdir -p "$work/zkapi-clientd/$(dirname "$path")"
   sed "s#\"$oa_module/pkg/#\"$legacy_internal/#g" "$source" > "$work/zkapi-clientd/$path"
   copied+=("$work/zkapi-clientd/$path")

@@ -120,6 +120,33 @@ jobs:
       - name: Test protocol Rust workspace
         run: cargo test --release --manifest-path protocol/rust/Cargo.toml --workspace -- --test-threads=1
 
+  # The phase-2 ceremony tooling: a toy ceremony end to end, through the
+  # source and through the single-file bundle contributors run, which must be
+  # the build of the committed source.
+  ceremony:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: protocol/ceremony
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - run: npm ci --no-audit --no-fund
+
+      - name: The contributor bundle is the build of its source
+        run: npm run check
+
+      - name: Test the ceremony tooling
+        run: |
+          npm test
+          CEREMONY_SCRIPT=dist/contribute.mjs npm test
+
   # Its own job, so that a failing step elsewhere never skips it. The binary
   # is built on its own, so no dev-dependency turns on `dev-setup`: the
   # library as production binaries see it must refuse development keys. It

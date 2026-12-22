@@ -5,24 +5,18 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"sort"
 	"strings"
 
 	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/cover"
-	"github.com/OpenAnonymity/oa-chat/oa-clientd/pkg/rewriter"
 	"github.com/ethereum/zkapi/zkapi-clientd/internal/config"
+	"github.com/ethereum/zkapi/zkapi-clientd/internal/shadenet"
 )
 
 const settingsHelp = `Saved settings (stop serve before edits; no setup or payment):
   config --vault-protocol legacy|concession|default  (use alone)
   config --model MODEL | --clear-model
   config --web-search=true|false  (default: true)
-  config --rewriter-url URL --rewriter-model MODEL
-         [--rewriter-api-key-env ENV | --rewriter-clear-api-key]
-         [--rewriter-notice reasoning|metadata|off]
-  config --rewriter-instruction-file PATH | --rewriter-default-instruction
-  config --clear-rewriter
   config --cover-urls 'https://permitted.example/resource'
          [--cover-rate 5] [--cover-concurrency 4]
   config --clear-cover
@@ -32,8 +26,7 @@ const settingsHelp = `Saved settings (stop serve before edits; no setup or payme
   config                   Pretty-printed saved config (credentials redacted)
   config --setup           Explicit wallet setup/funding
 These edits can include --relay-url, --key-reuse-window-seconds,
---listen and --require-api-key. Existing rewriter credentials are preserved
-unless explicitly replaced or cleared. Vault changes are a separate operation.
+--listen and --require-api-key. Vault changes are a separate operation.
 The former set-* commands have been removed.
 `
 
@@ -107,7 +100,7 @@ func runConfigSettings(dir string, args []string, out io.Writer) (bool, error) {
 	for _, arg := range args {
 		name := strings.SplitN(strings.TrimLeft(arg, "-"), "=", 2)[0]
 		switch name {
-		case "web-search", "rewriter-instruction-file", "rewriter-default-instruction", "network", "zkapi-binary", "proof-setup-dir", "exit-rpc-url", "bundler-url", "withdrawal-fees", "relay-url", "listen", "require-api-key", "key-reuse-window-seconds", "billing-mode", "status", "vault-protocol", "model", "clear-model", "rewriter-url", "rewriter-model", "rewriter-api-key-env", "rewriter-clear-api-key", "rewriter-notice", "clear-rewriter", "cover-urls", "cover-rate", "cover-concurrency", "clear-cover":
+		case "web-search", "network", "zkapi-binary", "proof-setup-dir", "exit-rpc-url", "bundler-url", "withdrawal-fees", "relay-url", "shadenet-token", "listen", "require-api-key", "key-reuse-window-seconds", "billing-mode", "status", "vault-protocol", "model", "clear-model", "cover-urls", "cover-rate", "cover-concurrency", "clear-cover":
 			selected = true
 		}
 	}
@@ -120,19 +113,12 @@ func runConfigSettings(dir string, args []string, out io.Writer) (bool, error) {
 	status := f.Bool("status", false, "show all saved settings")
 	model := f.String("model", "", "default target model")
 	clearModel := f.Bool("clear-model", false, "clear default model")
-	url := f.String("rewriter-url", "", "direct rewriter URL")
-	editor := f.String("rewriter-model", "", "rewriter model")
-	keyEnv := f.String("rewriter-api-key-env", "", "environment variable holding rewriter key")
-	clearKey := f.Bool("rewriter-clear-api-key", false, "remove rewriter API key")
-	notice := f.String("rewriter-notice", "", "reasoning, metadata or off")
-	instructionFile := f.String("rewriter-instruction-file", "", "read and save UTF-8 style instruction (max 16 KiB)")
-	defaultInstruction := f.Bool("rewriter-default-instruction", false, "remove custom instruction; use built-in default")
-	clearEditor := f.Bool("clear-rewriter", false, "disable rewriting and remove its key")
 	urls := f.String("cover-urls", "", "permitted HTTPS destinations separated by spaces")
 	rate := f.Float64("cover-rate", cover.DefaultRate, "mean cover arrivals per second")
 	concurrency := f.Int("cover-concurrency", cover.DefaultConcurrency, "cover worker limit")
 	clearCover := f.Bool("clear-cover", false, "disable cover")
 	relay := f.String("relay-url", "", "saved routing endpoint")
+	shadenetToken := f.String("shadenet-token", "", "token of the local shadenet proxy; required with --relay-url shadenet://IP:PORT ('none' clears it)")
 	reuse := f.Int("key-reuse-window-seconds", config.DefaultKeyReuseWindowSeconds, "key reuse window")
 	billing := f.String("billing-mode", "metered", "metered (settle each key from usage) or ticket (fixed-price tickets, concurrent requests)")
 	listen := f.String("listen", "", "local listener")
@@ -196,70 +182,6 @@ func runConfigSettings(dir string, args []string, out io.Writer) (bool, error) {
 	if *clearModel {
 		next.DefaultModel = ""
 	}
-	instructionEdit := seen["rewriter-instruction-file"] || seen["rewriter-default-instruction"]
-	if seen["rewriter-instruction-file"] && seen["rewriter-default-instruction"] {
-		return true, errors.New("cannot set and reset rewriter instruction together")
-	}
-	if *clearEditor && instructionEdit {
-		return true, errors.New("cannot clear and edit rewriter together")
-	}
-	if seen["rewriter-instruction-file"] {
-		file, err := os.Open(*instructionFile)
-		if err != nil {
-			return true, errors.New("cannot open rewriter instruction file")
-		}
-		info, err := file.Stat()
-		if err != nil || !info.Mode().IsRegular() {
-			file.Close()
-			return true, errors.New("rewriter instruction must be a regular file")
-		}
-		data, err := io.ReadAll(io.LimitReader(file, rewriter.MaxInstructionBytes+1))
-		file.Close()
-		if err != nil || len(data) == 0 || len(data) > rewriter.MaxInstructionBytes {
-			return true, errors.New("rewriter instruction file must contain 1–16384 bytes")
-		}
-		next.Rewriter.Instruction = string(data)
-	}
-	if *defaultInstruction {
-		next.Rewriter.Instruction = ""
-	}
-	editorEdit := seen["rewriter-url"] || seen["rewriter-model"] || seen["rewriter-api-key-env"] || seen["rewriter-clear-api-key"] || seen["rewriter-notice"]
-	if *clearEditor && editorEdit {
-		return true, errors.New("cannot clear and edit rewriter together")
-	}
-	if *clearEditor {
-		next.Rewriter = rewriter.Config{}
-	}
-	if editorEdit {
-		if !next.Rewriter.Enabled() {
-			next.Rewriter.Notice = "reasoning"
-		}
-		if seen["rewriter-url"] {
-			next.Rewriter.URL = *url
-		}
-		if seen["rewriter-model"] {
-			next.Rewriter.Model = *editor
-		}
-		if seen["rewriter-notice"] {
-			next.Rewriter.Notice = *notice
-		}
-		if *clearKey && seen["rewriter-api-key-env"] {
-			return true, errors.New("cannot clear and replace rewriter key together")
-		}
-		if *clearKey {
-			next.Rewriter.APIKey = ""
-		}
-		if seen["rewriter-api-key-env"] {
-			key := os.Getenv(*keyEnv)
-			if key == "" {
-				return true, errors.New("rewriter API key environment variable is empty")
-			}
-			next.Rewriter.APIKey = key
-		}
-		if !next.Rewriter.Enabled() {
-			return true, errors.New("rewriter URL and model are required; use --clear-rewriter to disable")
-		}
-	}
 	coverEdit := seen["cover-urls"] || seen["cover-rate"] || seen["cover-concurrency"]
 	if *clearCover && coverEdit {
 		return true, errors.New("cannot clear and edit cover together")
@@ -287,6 +209,19 @@ func runConfigSettings(dir string, args []string, out io.Writer) (bool, error) {
 	}
 	if seen["relay-url"] {
 		next.RelayURL = *relay
+	}
+	if seen["shadenet-token"] {
+		if *shadenetToken == "none" {
+			if shadenet.IsShadenet(next.RelayURL) {
+				return true, errors.New("clearing shadenet-token requires --relay-url to leave the shadenet transport")
+			}
+			next.ShadenetToken = ""
+		} else {
+			if err := shadenet.ValidateToken(*shadenetToken); err != nil {
+				return true, err
+			}
+			next.ShadenetToken = *shadenetToken
+		}
 	}
 	if seen["key-reuse-window-seconds"] {
 		next.KeyReuseWindowSeconds = *reuse
@@ -319,9 +254,6 @@ func runConfigSettings(dir string, args []string, out io.Writer) (bool, error) {
 		return true, err
 	}
 	fmt.Fprintln(out, "Saved settings. Restart serve to apply. No setup, network request or payment performed.")
-	if next.Rewriter.Enabled() {
-		fmt.Fprintln(out, "WARNING: uncached user text goes directly to the rewriter, outside Tor. Rewriting does not guarantee anonymity.")
-	}
 	if next.Cover.Enabled() {
 		fmt.Fprintln(out, "Cover consumes bandwidth and destination resources; use only permitted URLs. IsolateSOCKSAuth is required; cover does not guarantee anonymity.")
 	}

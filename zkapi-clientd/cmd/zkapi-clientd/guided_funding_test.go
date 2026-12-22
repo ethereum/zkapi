@@ -65,6 +65,7 @@ type wizardFundingFixture struct {
 	quote                                                 func(int, uint64, uint64) (zkapi.AddressPaymentQuote, error)
 	approve                                               func(string) (zkapi.AddressFundingStatus, error)
 	resume                                                func(uint64) (zkapi.AddressFundingStatus, error)
+	minimumDeposit                                        func() (uint64, error)
 	withdrawal                                            string
 	withdrawalStatus                                      func() zkapi.AddressWithdrawalStatus
 }
@@ -133,6 +134,12 @@ func (f *wizardFundingFixture) Resume(_ context.Context, amount uint64) (zkapi.A
 		return f.resume(amount)
 	}
 	return wizardState("active"), nil
+}
+func (f *wizardFundingFixture) MinimumDeposit(_ context.Context) (uint64, error) {
+	if f.minimumDeposit != nil {
+		return f.minimumDeposit()
+	}
+	return 12_300_000, nil
 }
 func immediateWizardPoll(ctx context.Context) error { return ctx.Err() }
 

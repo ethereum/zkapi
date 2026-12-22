@@ -1,7 +1,6 @@
 package zkapi
 
-// Tests for patch 9 (decisions.go). Run in a scratch copy of zkapi-clientd
-// with this file in internal/zkapi (see docs/zkapi-operations.md, "Patches").
+// Tests for decisions.go: the Decisions API client and its lease handling.
 
 import (
 	"context"
@@ -60,6 +59,9 @@ func TestDecideSendsTheBodyWithAZkapiKeyToTheDecisionsAPI(t *testing.T) {
 	if response.StatusCode != 200 || string(data) != `{"answers":{"q":{"type":"noul","noul":0.9}}}` {
 		t.Fatalf("status %d body %s", response.StatusCode, data)
 	}
+	if got := response.Header.Get("X-OA-Verification-Status"); got != "verified" {
+		t.Fatalf("verification status header = %q, want verified", got)
+	}
 	if leases.Load() != 1 {
 		t.Fatalf("%d leases, want 1", leases.Load())
 	}
@@ -82,6 +84,15 @@ func TestDecideRejectsAMissingModelBeforeAnyLease(t *testing.T) {
 		if !errors.As(err, &remote) || remote.Code != "invalid_model" {
 			t.Fatalf("%s: %v, want invalid_model", body, err)
 		}
+	}
+}
+
+func TestDecideRequiresMeteredLeaseBilling(t *testing.T) {
+	client := &Client{config: Config{BillingMode: BillingTicket}}
+	_, err := client.Decide(context.Background(), json.RawMessage(`{"model":"typesafe/jev-1.13"}`))
+	var remote *Error
+	if !errors.As(err, &remote) || remote.Status != http.StatusNotImplemented || remote.Code != "decisions_require_lease_billing" {
+		t.Fatalf("%v, want 501 decisions_require_lease_billing", err)
 	}
 }
 

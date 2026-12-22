@@ -17,6 +17,7 @@
 //! is 1, `minDeposit()` the pinned value) when startup could not reach the RPC.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use zkapi_client::tree::{self, PinnedBlock, TreeError};
 use zkapi_types::{Felt252, MERKLE_DEPTH};
@@ -84,7 +85,7 @@ impl RequestPaths {
                     VaultCheck::Refused(reason) => Err(AuthError::InvalidInput(format!(
                         "deployment check failed: {reason}"
                     ))),
-                    VaultCheck::Unreachable(error) => Err(AuthError::Wallet(format!(
+                    VaultCheck::Unreachable(error) => Err(AuthError::Upstream(format!(
                         "no request path: the vault could not be checked: {error}"
                     ))),
                 }
@@ -115,6 +116,39 @@ impl RequestPaths {
         note_id: u32,
         leaf: &Felt252,
     ) -> Result<(Felt252, Vec<Felt252>, PathSource), AuthError> {
+        // Every leg is an idempotent chain/indexer read. A transient RPC 429
+        // or dropped tunnel must not fail access preparation, so retry the
+        // whole read with bounded backoff. Validation failures are not
+        // retried: they mean the deployment or note is wrong.
+        let mut delay = Duration::from_millis(500);
+        for attempt in 0..4 {
+            // A reorg can make the indexer's pinned block non-canonical.
+            // Retry with a fresh latest block before paying for a full tree
+            // rebuild; the final attempt keeps the rebuild fallback.
+            match self.path_once(note_id, leaf, attempt == 3).await {
+                Ok(path) => return Ok(path),
+                Err(AuthError::Upstream(message)) if attempt < 3 => {
+                    tracing::warn!(
+                        note_id,
+                        attempt = attempt + 1,
+                        %message,
+                        "request path read failed; retrying"
+                    );
+                    tokio::time::sleep(delay).await;
+                    delay = (delay * 2).min(Duration::from_secs(4));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        unreachable!("the retry loop returns on its final attempt")
+    }
+
+    async fn path_once(
+        &self,
+        note_id: u32,
+        leaf: &Felt252,
+        allow_rebuild: bool,
+    ) -> Result<(Felt252, Vec<Felt252>, PathSource), AuthError> {
         let rpc = self.rpc()?;
         self.ensure_vault(&rpc).await?;
         let vault = chain::vault_address(&self.contract)?;
@@ -122,12 +156,22 @@ impl RequestPaths {
         match self.indexer.path_view(note_id).await {
             Ok(view) => match confirm(&rpc, &vault, &latest, note_id, leaf, &view).await {
                 Ok(()) => return Ok((view.root, view.siblings, PathSource::Indexer)),
+                Err(reason) if !allow_rebuild => {
+                    return Err(AuthError::Upstream(format!(
+                        "the indexer's request path is not confirmed: {reason}"
+                    )));
+                }
                 Err(reason) => tracing::warn!(
                     note_id,
                     %reason,
                     "the indexer's request path is not confirmed by the vault; rebuilding the tree from the vault"
                 ),
             },
+            Err(error) if !allow_rebuild => {
+                return Err(AuthError::Upstream(format!(
+                    "the indexer has no request path: {error}"
+                )));
+            }
             Err(error) => tracing::debug!(
                 note_id,
                 %error,
@@ -205,6 +249,6 @@ fn tree_error(error: TreeError) -> AuthError {
         TreeError::LeafMismatch(note_id) => AuthError::Wallet(format!(
             "no request path: the vault's tree does not hold note {note_id}'s leaf: the note's secret, amount or expiry is not the one deposited"
         )),
-        other => AuthError::Wallet(format!("no request path: {other}")),
+        other => AuthError::Upstream(format!("no request path: {other}")),
     }
 }

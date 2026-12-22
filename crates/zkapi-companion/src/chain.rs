@@ -7,11 +7,8 @@
 //! status (`noteRecord`), an exit carries the note's leaf and packed fields
 //! instead of a root, and the request root is the computed `currentRoot()`.
 
-use std::time::Duration;
-
 use serde_json::{json, Value};
 use sha3::{Digest, Keccak256};
-use zkapi_client::exit_policy::CALL_TIMEOUT_SECONDS;
 use zkapi_client::tree::{collect_logs, LogFetchError};
 use zkapi_types::Felt252;
 
@@ -216,11 +213,7 @@ impl Rpc {
                 "an RPC must be HTTPS, or plain HTTP to a node on this machine",
             ));
         }
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(CALL_TIMEOUT_SECONDS))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|_| failure("cannot build the RPC client"))?;
+        let http = crate::http_pool::rpc()?;
         Ok(Self {
             url: url.to_string(),
             http,
