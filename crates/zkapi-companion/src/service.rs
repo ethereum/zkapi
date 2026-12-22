@@ -2573,14 +2573,11 @@ impl AuthService {
             })?;
             let response = zkapi_client::testnet_auth::check_response(response)?;
             let status = response.status();
-            let body = response
-                .text()
-                .await
-                .map_err(|error| {
-                    AuthError::LeasePending(format!(
-                        "lease response was interrupted; saved authorization preserved: {error}"
-                    ))
-                })?;
+            let body = response.text().await.map_err(|error| {
+                AuthError::LeasePending(format!(
+                    "lease response was interrupted; saved authorization preserved: {error}"
+                ))
+            })?;
             if status.is_success() {
                 return self.parse_direct_openrouter_lease(&request, session_id, &body);
             }
@@ -2777,14 +2774,11 @@ impl AuthService {
         if let Ok(response) = response {
             let response = zkapi_client::testnet_auth::check_response(response)?;
             if response.status().is_success() {
-                let body = response
-                    .text()
-                    .await
-                    .map_err(|error| {
-                        AuthError::LeasePending(format!(
-                            "recovery lease response was interrupted: {error}"
-                        ))
-                    })?;
+                let body = response.text().await.map_err(|error| {
+                    AuthError::LeasePending(format!(
+                        "recovery lease response was interrupted: {error}"
+                    ))
+                })?;
                 let lease =
                     self.parse_direct_openrouter_lease(request, "oa-recovery-only".into(), &body)?;
                 if let Some(evidence) = lease.verification.as_ref() {
@@ -3461,14 +3455,11 @@ impl AuthService {
             let response = zkapi_client::testnet_auth::check_response(response)?;
             let http_status = response.status();
             tracing::debug!(%http_status, "recovery: lease retirement response");
-            let body = response
-                .text()
-                .await
-                .map_err(|error| {
-                    AuthError::LeasePending(format!(
-                        "lease retirement response was interrupted: {error}"
-                    ))
-                })?;
+            let body = response.text().await.map_err(|error| {
+                AuthError::LeasePending(format!(
+                    "lease retirement response was interrupted: {error}"
+                ))
+            })?;
             if http_status.is_success() {
                 break serde_json::from_str::<OpenRouterLeaseStatusResponse>(&body)
                     .map_err(|error| AuthError::Serialization(error.to_string()))?;
@@ -3878,7 +3869,8 @@ impl AuthService {
         )
         .await;
         tracing::debug!(ok = result.is_ok(), "vault_eth_call: rpc returned");
-        let result = result.map_err(|error| AuthError::Wallet(format!("RPC eth_call failed: {error}")))?;
+        let result =
+            result.map_err(|error| AuthError::Wallet(format!("RPC eth_call failed: {error}")))?;
         result
             .as_str()
             .map(str::to_string)

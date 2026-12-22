@@ -202,7 +202,11 @@ async fn rpc_once(url: &str, method: &str, params: &Value) -> Result<Value, Auth
 /// Bounded retry with endpoint rotation. Three attempts, rotating through
 /// the candidate URLs and a short backoff; a stalled leg through a
 /// congested privacy tunnel usually succeeds on a fresh connection.
-pub(crate) async fn rpc(config: &AuthConfig, method: &str, params: Value) -> Result<Value, AuthError> {
+pub(crate) async fn rpc(
+    config: &AuthConfig,
+    method: &str,
+    params: Value,
+) -> Result<Value, AuthError> {
     let candidates = rpc_candidates(config);
     if candidates.is_empty() {
         return Err(invalid());
@@ -252,8 +256,10 @@ pub(crate) async fn rpc(config: &AuthConfig, method: &str, params: Value) -> Res
             if remaining.is_zero() {
                 break;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(500 * (attempt as u64 + 1)).min(remaining))
-                .await;
+            tokio::time::sleep(
+                std::time::Duration::from_millis(500 * (attempt as u64 + 1)).min(remaining),
+            )
+            .await;
         }
     }
     Err(last_error)
@@ -416,9 +422,15 @@ async fn verified_quote_uncached(config: &AuthConfig) -> Result<Quote, AuthError
         {
             Ok(response) => response,
             Err(_) => {
-                tracing::warn!("billing quote: oracle-fetch transport failed (attempt {})", attempt + 1);
+                tracing::warn!(
+                    "billing quote: oracle-fetch transport failed (attempt {})",
+                    attempt + 1
+                );
                 if attempt + 1 < ORACLE_ATTEMPTS {
-                    tokio::time::sleep(std::time::Duration::from_millis(1000 * (attempt as u64 + 1))).await;
+                    tokio::time::sleep(std::time::Duration::from_millis(
+                        1000 * (attempt as u64 + 1),
+                    ))
+                    .await;
                     continue;
                 }
                 return Err(failed("oracle-fetch"));
@@ -444,7 +456,10 @@ async fn verified_quote_uncached(config: &AuthConfig) -> Result<Quote, AuthError
             );
             tracing::debug!(%status, body = %body, attempt = attempt + 1, "billing quote: oracle error body");
             if attempt + 1 < ORACLE_ATTEMPTS {
-                tokio::time::sleep(std::time::Duration::from_millis(1500 * (attempt as u64 + 1))).await;
+                tokio::time::sleep(std::time::Duration::from_millis(
+                    1500 * (attempt as u64 + 1),
+                ))
+                .await;
                 continue;
             }
             return Err(failed("oracle-fetch"));
@@ -455,23 +470,42 @@ async fn verified_quote_uncached(config: &AuthConfig) -> Result<Quote, AuthError
                 break;
             }
             Err(_) => {
-                tracing::warn!("billing quote: oracle body failed (attempt {})", attempt + 1);
+                tracing::warn!(
+                    "billing quote: oracle body failed (attempt {})",
+                    attempt + 1
+                );
                 if attempt + 1 < ORACLE_ATTEMPTS {
-                    tokio::time::sleep(std::time::Duration::from_millis(1000 * (attempt as u64 + 1))).await;
+                    tokio::time::sleep(std::time::Duration::from_millis(
+                        1000 * (attempt as u64 + 1),
+                    ))
+                    .await;
                 }
             }
         }
     }
     let proposed = proposed.ok_or_else(|| failed("oracle-body"))?;
     let quote: Quote = serde_json::from_value(proposed).map_err(|_| failed("oracle-shape"))?;
-    quote.validate(config).map_err(|_| failed("oracle-validate"))?;
-    tracing::debug!("billing quote: round {} answer {}", quote.round_id, quote.answer);
+    quote
+        .validate(config)
+        .map_err(|_| failed("oracle-validate"))?;
+    tracing::debug!(
+        "billing quote: round {} answer {}",
+        quote.round_id,
+        quote.answer
+    );
     leg("rpc-chainid");
-    if hex_u128(&rpc(config, "eth_chainId", json!([])).await.map_err(|_| failed("rpc-chainid"))?)? != config.chain_id as u128 {
+    if hex_u128(
+        &rpc(config, "eth_chainId", json!([]))
+            .await
+            .map_err(|_| failed("rpc-chainid"))?,
+    )? != config.chain_id as u128
+    {
         return Err(failed("rpc-chainid"));
     }
     leg("rpc-finalized");
-    let block = rpc(config, "eth_getBlockByNumber", json!(["finalized", false])).await.map_err(|_| failed("rpc-finalized"))?;
+    let block = rpc(config, "eth_getBlockByNumber", json!(["finalized", false]))
+        .await
+        .map_err(|_| failed("rpc-finalized"))?;
     let (number, hash) = block_identity(&block).map_err(|_| failed("rpc-finalized-shape"))?;
     let vault = format!(
         "0x{}",
@@ -481,7 +515,11 @@ async fn verified_quote_uncached(config: &AuthConfig) -> Result<Quote, AuthError
             .collect::<String>()
     );
     for (data, expected) in [("0x4d1352fd", 1_000_000_000u128), ("0x631b2f10", 0)] {
-        let label = if data == "0x4d1352fd" { "rpc-vault-units" } else { "rpc-vault-token" };
+        let label = if data == "0x4d1352fd" {
+            "rpc-vault-units"
+        } else {
+            "rpc-vault-token"
+        };
         leg(label);
         let result = rpc(
             config,
@@ -520,7 +558,9 @@ async fn verified_quote_uncached(config: &AuthConfig) -> Result<Quote, AuthError
     )
     .await
     .map_err(|_| failed("rpc-feed-round"))?;
-    let encoded = encoded.as_str().ok_or_else(|| failed("rpc-feed-round-shape"))?;
+    let encoded = encoded
+        .as_str()
+        .ok_or_else(|| failed("rpc-feed-round-shape"))?;
     if encoded.len() != 322
         || !encoded.starts_with("0x")
         || !encoded[2..].bytes().all(|b| b.is_ascii_hexdigit())
@@ -547,10 +587,17 @@ async fn verified_quote_uncached(config: &AuthConfig) -> Result<Quote, AuthError
         return Err(invalid());
     }
     leg("rpc-canonical");
-    let canonical = rpc(config, "eth_getBlockByNumber", json!([number, false])).await.map_err(|_| failed("rpc-canonical"))?;
-    let (_, canonical_hash) = block_identity(&canonical).map_err(|_| failed("rpc-canonical-shape"))?;
+    let canonical = rpc(config, "eth_getBlockByNumber", json!([number, false]))
+        .await
+        .map_err(|_| failed("rpc-canonical"))?;
+    let (_, canonical_hash) =
+        block_identity(&canonical).map_err(|_| failed("rpc-canonical-shape"))?;
     if !canonical_hash.eq_ignore_ascii_case(hash)
-        || hex_u128(&rpc(config, "eth_chainId", json!([])).await.map_err(|_| failed("rpc-canonical-chainid"))?)? != config.chain_id as u128
+        || hex_u128(
+            &rpc(config, "eth_chainId", json!([]))
+                .await
+                .map_err(|_| failed("rpc-canonical-chainid"))?,
+        )? != config.chain_id as u128
     {
         tracing::warn!("billing quote: leg rpc-canonical block identity disagrees");
         return Err(invalid());
