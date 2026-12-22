@@ -126,6 +126,14 @@ if none is running. See [lifecycle details](docs/CLI_ZKAPI.md#one-command-fundin
 
 Leave that terminal running. In Open WebUI or another OpenAI-compatible client, set the base URL to **`http://127.0.0.1:8787/v1`** and leave the API key empty (use `local` if the app requires a value). Select a model and chat. The endpoint accepts local connections only.
 
+Structured-decision clients can send an OpenRouter Decisions API request to
+`POST /v1/decisions` on the same local API. The request is forwarded unchanged
+with a zkAPI key and paid from the private note, priced at the reviewed
+`typesafe/jev-router` cap ($1). It follows the same loopback and local-API-key
+rules as inference, refuses browser origins, non-JSON and bodies over 1 MiB
+before spending, and is unavailable in ticket billing mode. See
+[structured-decision requests](docs/CLI_ZKAPI.md#structured-decision-requests).
+
 Web search is on by default for all chat completions through OpenRouter's web
 plugin. Search charges apply, including for background title and follow-up
 requests from your UI. To turn the default off, stop `serve`, run

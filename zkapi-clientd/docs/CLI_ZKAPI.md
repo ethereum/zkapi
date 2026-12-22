@@ -1203,6 +1203,23 @@ settlement, which can arrive after the response ends. Routine helper
 readiness/retry messages are hidden. The foreground daemon stops if its helper
 exits; only an external service manager can restart it.
 
+### Structured-decision requests
+
+`POST /v1/decisions` accepts an [OpenRouter Decisions API](https://openrouter.ai/docs/api/api-reference/alphadecisions/submit-a-decisions-request)
+request body and forwards it unchanged to OpenRouter's
+`/api/alpha/decisions` endpoint. A structured-decision model reads a `state`
+object and answers typed `questions` instead of generating text. The local
+route follows the same loopback, local-API-key and browser-origin rules as
+`/v1/chat/completions`; the model policy and lease work like inference, priced
+at the reviewed `typesafe/jev-router` cap ($1). The body must be JSON with a
+non-empty `model` field and is limited to 1 MiB; invalid JSON, oversized
+bodies, browser origins and missing or wrong local keys are refused before any
+lease is acquired. Responses are forwarded with their status, `Content-Type`
+and the documented verifier headers, and are never retried automatically.
+
+Decisions require metered lease billing. In ticket billing mode the route
+returns `501 decisions_require_lease_billing` before acquiring access.
+
 ### Ticket billing
 
 `zkapi-clientd config --billing-mode ticket` (with `serve` stopped) switches

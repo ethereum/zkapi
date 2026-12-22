@@ -34,6 +34,14 @@ Folded into 0.2.0's notes at release.
 
 ### Added
 
+- **Structured-decision requests.** `zkapi-clientd serve` now exposes
+  `POST /v1/decisions`, forwarding an OpenRouter Decisions API request with a
+  zkAPI key and paying from the private note at the reviewed
+  `typesafe/jev-router` cap ($1). It follows the chat route's local auth,
+  loopback and browser-origin rules, refuses non-JSON and bodies over 1 MiB
+  before acquiring a lease, requires metered billing (ticket mode returns
+  `501 decisions_require_lease_billing`), and is never retried automatically.
+
 - **ShadeNet transport.** `relay_url` `shadenet://IP:PORT` with the new
   `--shadenet-token TOKEN` routes destination HTTPS through a local ShadeNet
   CONNECT proxy (`github.com/dmarzzz/shade-tree-node`, `shadenet proxy`)

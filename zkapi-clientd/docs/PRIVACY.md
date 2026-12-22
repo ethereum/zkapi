@@ -4,8 +4,10 @@
 prompt to the loopback API; the daemon acquires a short-lived OpenRouter key
 through the zkAPI proof protocol and sends inference directly to the provider.
 The wallet/prover helper receives neither prompts nor responses nor model IDs.
-The provider sees the inference content. Client applications may store their
-own transcripts; the daemon cannot hide content already given to that UI.
+The provider sees the inference content. Structured-decision requests sent to
+`POST /v1/decisions` likewise reach the provider, which sees the submitted state
+and questions. Client applications may store their own transcripts; the daemon
+cannot hide content already given to that UI.
 
 The wallet companion fetches `/v1/tree/snapshot` and derives note paths locally,
 as the web client does. It checks the leaf count and recomputed Merkle root
