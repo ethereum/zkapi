@@ -24,6 +24,7 @@ import {
   indexName,
   sha256Hex,
 } from "./lib/common.mjs";
+import { instructionsPage } from "./lib/page.mjs";
 import { checkExtends, mpcParamsOfFile } from "./lib/zkey.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -62,6 +63,8 @@ export async function startServer({
   leaseMs = 10 * 60_000,
   trustProxy = false,
   script = join(HERE, "dist", "contribute.mjs"),
+  publicUrl = null,
+  deadline = null,
   verify = runVerify,
   now = Date.now,
 }) {
@@ -302,7 +305,19 @@ export async function startServer({
       res.end(`${JSON.stringify(body)}\n`);
     };
     if (req.method === "GET" && url.pathname === "/") {
-      return json({ ceremony: ceremony.circuit_id, setup_id: ceremony.setup_id });
+      // The instructions for contributors. The address in its commands is
+      // the configured one, or the one this request came to.
+      const host = /^[A-Za-z0-9.-]+(:\d+)?$/.test(req.headers.host ?? "") ? req.headers.host : "localhost";
+      const page = instructionsPage({
+        url: publicUrl ?? `${trustProxy ? "https" : "http"}://${host}`,
+        sha256: await hashFile(script),
+        ceremony,
+        contributions: tip(),
+        closed: closed(),
+        deadline,
+      });
+      res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+      return res.end(page);
     }
     if (req.method === "GET" && url.pathname === "/contribute.mjs") {
       return sendFile(res, script, "text/javascript");
@@ -360,6 +375,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     host: process.env.HOST ?? "0.0.0.0",
     leaseMs: Number(process.env.CEREMONY_LEASE_SECONDS ?? 600) * 1000,
     trustProxy: process.env.CEREMONY_TRUST_PROXY === "1",
+    publicUrl: process.env.CEREMONY_PUBLIC_URL?.replace(/\/+$/, "") || null,
+    deadline: process.env.CEREMONY_DEADLINE || null,
   });
   console.log(`ceremony server listening (${url})`);
 }

@@ -249,6 +249,26 @@ test("wrong passwords are rate limited", async () => {
   }
 });
 
+test("the front page gives the instructions without a password", async () => {
+  const { dir, server } = await ceremony("page", { publicUrl: "https://ceremony.example", deadline: "Please contribute by Friday." });
+  try {
+    const response = await fetch(`${server.url}/`);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("content-type"), /^text\/plain/);
+    const page = await response.text();
+    const script = await (await fetch(`${server.url}/contribute.mjs`)).arrayBuffer();
+    assert.ok(page.includes(sha256Hex(Buffer.from(script))), "shows the hash of the script it serves");
+    assert.ok(page.includes("node contribute.mjs https://ceremony.example --rehearsal"));
+    assert.ok(page.includes("0 contributions so far. Please contribute by Friday."));
+    assert.ok(page.includes("mainnet block 30000000,"));
+    assert.ok(!page.includes(PASSWORD));
+    await writeFile(join(dir, "closed"), "");
+    assert.match(await (await fetch(`${server.url}/`)).text(), /closed to new contributions/);
+  } finally {
+    await server.close();
+  }
+});
+
 test("a server restart resumes the chain", async () => {
   const { dir, server, api } = await ceremony("restart");
   const scratch = join(root, "restart-scratch");

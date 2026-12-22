@@ -108,8 +108,9 @@ Run everything from `protocol/ceremony` after `npm ci`.
    node coordinator.mjs sync --url https://<host> --r1cs-dir work/r1cs --ptau work/<ptau>
    ```
 
-5. **Invite.** Send each contributor the three lines above, the password,
-   and the SHA-256 of `dist/contribute.mjs` at the commit you deployed. The
+5. **Invite.** Send each contributor the server's address and the
+   password. The page at `/` gives the instructions, the three commands and
+   the SHA-256 of the script the server serves (it needs no password). The
    setup README requires at least three contributions, at least two of them
    by people the operator did not select. Whom you invite decides that; the
    tooling cannot.
@@ -158,6 +159,8 @@ file is committed there.
 | `PORT`, `HOST` | `8787`, `0.0.0.0` | listen address |
 | `CEREMONY_LEASE_SECONDS` | `600` | length of one contributor's turn |
 | `CEREMONY_TRUST_PROXY` | unset | `1`: rate-limit wrong passwords by `X-Forwarded-For` |
+| `CEREMONY_PUBLIC_URL` | the request's host | the address shown in the instructions page |
+| `CEREMONY_DEADLINE` | unset | a sentence shown on the instructions page, for example "Please contribute by 27 December." |
 
 Ten wrong passwords from one address block it for ten minutes. A file named
 `closed` in the state directory closes the queue.
