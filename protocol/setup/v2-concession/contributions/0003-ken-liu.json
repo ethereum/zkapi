@@ -1,0 +1,21 @@
+{
+  "circuit_id": "zkapi-v2-concession-v2",
+  "setup_id": "mpc-1",
+  "index": 3,
+  "name": "Ken Liu",
+  "email": "ken@fpl.company",
+  "accepted_at": "2026-12-23T06:16:53.485Z",
+  "snarkjs_version": "0.7.5",
+  "circuits": {
+    "request": {
+      "contribution_hash": "031da16966decd098c9cde34b7a8eb2088ab78060f0676fe3ec05ec0d691338f56d7854558abaf2359cf05faacedfa1b44bc366b289a8e47bd07502d6f988582",
+      "zkey_sha256": "e05d8d82e4f0f81867b0d8be3703d050dbc7a15a13572b2352fe913d9012d4ae",
+      "previous_zkey_sha256": "5185a7689a654575aa8a421e92fe7d2f90dbff765f0ee8fda5169b4581f406e2"
+    },
+    "withdrawal": {
+      "contribution_hash": "94a87b6874a0ff2b3efa8734986470bffd1716b984fe76d2f96024e8c2abe1706b4cdf64a6171146b037b17f6bc1331880962b7cf384f581299b17d6ef396713",
+      "zkey_sha256": "8e1e9a16f36a5d4b5971f7aef78c75d9b12e4c4e71c2a23b07a037fd28d93c78",
+      "previous_zkey_sha256": "6edb10862a886354a7609ab480b7a61b1cee0ff4959cd328b13ffe73de781bb1"
+    }
+  }
+}
