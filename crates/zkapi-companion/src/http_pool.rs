@@ -29,7 +29,10 @@ fn build(timeout: Duration) -> Result<reqwest::Client, AuthError> {
 
 static RPC_HTTP: OnceLock<reqwest::Client> = OnceLock::new();
 
-fn shared(slot: &OnceLock<reqwest::Client>, timeout: Duration) -> Result<reqwest::Client, AuthError> {
+fn shared(
+    slot: &OnceLock<reqwest::Client>,
+    timeout: Duration,
+) -> Result<reqwest::Client, AuthError> {
     if let Some(client) = slot.get() {
         return Ok(client.clone());
     }
@@ -42,9 +45,16 @@ fn shared(slot: &OnceLock<reqwest::Client>, timeout: Duration) -> Result<reqwest
 /// a 20s timeout would abort a healthy queued request and retry into the back
 /// of the queue. Direct connections keep the tight failure budget.
 pub(crate) fn rpc_timeout() -> Duration {
-    let proxied = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]
-        .iter()
-        .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()));
+    let proxied = [
+        "HTTPS_PROXY",
+        "https_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+    ]
+    .iter()
+    .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()));
     if proxied {
         Duration::from_secs(270)
     } else {
