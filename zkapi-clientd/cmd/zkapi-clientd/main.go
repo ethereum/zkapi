@@ -558,7 +558,7 @@ func serveSnapshot(ctx context.Context, dir string, c, expected config.Config, o
 		return err
 	}
 	defer stopCover()
-	var handler http.Handler = api
+	var handler http.Handler = withDecisions(api, wallet, c.APIKey, c.RequireAPIKey)
 	if gate := lookupInferenceGate(dir); gate != nil {
 		handler = gateInference(handler, gate)
 	}

@@ -40,7 +40,7 @@ func clearInferenceGate(dir string) {
 
 func inferencePath(path string) bool {
 	switch path {
-	case "/v1/chat/completions", "/v1/responses", "/api/chat", "/request":
+	case "/v1/chat/completions", "/v1/decisions", "/v1/responses", "/api/chat", "/request":
 		return true
 	}
 	return false

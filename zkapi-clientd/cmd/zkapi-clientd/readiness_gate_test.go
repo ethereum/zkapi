@@ -24,6 +24,12 @@ func TestInferenceGate(t *testing.T) {
 		t.Fatal("gated response has no Retry-After")
 	}
 
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/decisions", nil))
+	if rec.Code != http.StatusServiceUnavailable || calls != 0 {
+		t.Fatalf("gated decisions: code=%d calls=%d", rec.Code, calls)
+	}
+
 	// Read-only routes stay available during startup, and /healthz reports
 	// the gate state for the supervisor.
 	rec = httptest.NewRecorder()
