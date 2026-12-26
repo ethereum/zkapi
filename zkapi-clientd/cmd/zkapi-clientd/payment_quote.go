@@ -126,8 +126,11 @@ func requestPaymentQuote(ctx context.Context, c config.Config, method, path, kin
 	// A kind of "" accepts the withdrawal route's kinds: the withdrawal and
 	// the gasless path's wallet-paid transit transactions.
 	kindAccepted := q.Kind == kind || (kind == "" && (q.Kind == "withdrawal" || zkapi.TransitKind(q.Kind)))
-	if err != nil || q.ChainID != chain || !kindAccepted || !validQuoteID(q.ID) || !fundingAddress(q.Address) || !fundingAddress(q.Contract) || (q.FeePolicy != "low" && q.FeePolicy != "payout") || q.EstimatedGas == 0 || q.GasLimit < q.EstimatedGas || q.ExpiresAt <= time.Now().UnixMilli() {
+	if err != nil || q.ChainID != chain || !kindAccepted || !validQuoteID(q.ID) || !fundingAddress(q.Address) || !fundingAddress(q.Contract) || (q.FeePolicy != "low" && q.FeePolicy != "payout") || q.EstimatedGas == 0 || q.GasLimit < q.EstimatedGas {
 		return q, errors.New("invalid payment quote or network")
+	}
+	if q.ExpiresAt <= time.Now().UnixMilli() {
+		return q, errors.New("this quote has expired; request a fresh one")
 	}
 	if q.FeePolicy == "payout" {
 		// A payout quote: its figures are the operation's, not a top-up.
@@ -208,7 +211,7 @@ func printPaymentQuote(out io.Writer, q zkapi.AddressPaymentQuote, command strin
 	fmt.Fprintf(out, "Local signing address: %s\nAvailable public balance: %s ETH\n", q.Address, fundingUnits(q.BalanceWei, 18))
 	fmt.Fprintf(out, "Estimated network fee: %s ETH\nRequired fee allowance: %s ETH\nMaximum approved fee allowance: %s ETH (Low)\n", fundingUnits(q.ExpectedFeeWei, 18), fundingUnits(q.RequiredFeeWei, 18), fundingUnits(q.FeeReserveWei, 18))
 	if strings.TrimLeft(q.ShortfallWei, "0") != "" {
-		fmt.Fprintf(out, "%s\nSend on %s to %s\nPayment URI: ethereum:%s@%d?value=%s\n", paymentSendLine(q), fundingNetwork(q.ChainID), q.Address, q.Address, q.ChainID, q.RecommendedTopUpWei)
+		fmt.Fprintf(out, "%s\nSend on %s to %s\nWallet link: ethereum:%s@%d?value=%s\n", paymentSendLine(q), fundingNetwork(q.ChainID), q.Address, q.Address, q.ChainID, q.RecommendedTopUpWei)
 		fmt.Fprintln(out, "After funds arrive, request a fresh quote.")
 	} else {
 		fmt.Fprintln(out, "The existing balance covers the required amount; no top-up is needed.")

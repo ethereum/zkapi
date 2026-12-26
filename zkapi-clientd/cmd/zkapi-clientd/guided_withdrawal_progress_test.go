@@ -27,8 +27,8 @@ func TestGuidedWithdrawalRefreshesFeePaymentInPlace(t *testing.T) {
 	waits := 0
 	err := guidedWithdrawal(context.Background(), f, u, func(context.Context) error {
 		waits++
-		if u.active != "" || !strings.Contains(u.payments[len(u.payments)-1], "Send at least:") {
-			t.Fatal("fee wait must show payment instructions without redundant status")
+		if u.active != paymentWaitingStatus || !strings.Contains(u.payments[len(u.payments)-1], "Amount    at least") {
+			t.Fatal("fee wait must show payment instructions under the waiting status")
 		}
 		if waits == 3 {
 			return context.Canceled
@@ -38,7 +38,7 @@ func TestGuidedWithdrawalRefreshesFeePaymentInPlace(t *testing.T) {
 	if !errors.Is(err, context.Canceled) || u.active != "" || f.approveCalls != 0 || u.continues != 0 {
 		t.Fatal("cancelling the fee wait did not stop cleanly")
 	}
-	if len(u.payments) != 2 || strings.Contains(u.String(), "Scan with") || strings.Contains(u.String(), "Waiting for ETH:") {
+	if len(u.payments) != 2 || strings.Contains(u.String(), "scan this code") || strings.Contains(u.String(), "Waiting for ETH:") {
 		t.Fatal("fee polling appended cards or live status to the permanent transcript")
 	}
 }
@@ -63,7 +63,7 @@ func TestGuidedWithdrawalRestoresStageAfterInterruptedRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	updates := strings.Join(u.progress, "\n")
-	if strings.Count(updates, "waiting for Ethereum finality") != 2 || !strings.Contains(updates, "temporarily unavailable") || u.active != "" {
+	if strings.Count(updates, "Final confirmation expected in about 15 min") != 2 || !strings.Contains(updates, "temporarily unavailable") || u.active != "" {
 		t.Fatalf("withdrawal stage did not recover after the interruption: %s", updates)
 	}
 	if strings.Contains(u.String(), "waiting") || !strings.Contains(u.String(), "Withdrawal complete:") || f.approveCalls != 0 {
@@ -130,5 +130,14 @@ func TestEarlierCreditedEscapePayoutsArePrinted(t *testing.T) {
 	}
 	if !strings.Contains(u.String(), want) {
 		t.Fatalf("the guided withdrawal omitted the credit: %s", u.String())
+	}
+}
+
+func TestStageLineMarksSentWithdrawalAsContinuing(t *testing.T) {
+	if strings.Contains(stageLine(0, "sending"), progressContinuesToken) {
+		t.Fatal("a withdrawal that is not sent yet must keep the Ctrl+C to stop hint")
+	}
+	if !strings.Contains(stageLine(1, "Final confirmation expected in about 15 min"), progressContinuesToken) {
+		t.Fatal("a sent withdrawal must say that closing the terminal does not stop it")
 	}
 }

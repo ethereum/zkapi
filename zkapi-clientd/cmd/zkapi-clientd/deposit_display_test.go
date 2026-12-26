@@ -19,7 +19,7 @@ func TestDepositPaymentCardIsCompact(t *testing.T) {
 			t.Fatal("redundant breakdown:", label)
 		}
 	}
-	for _, label := range []string{"Network: Ethereum Mainnet", "Send at least:", "To:", "Payment URI:"} {
+	for _, label := range []string{"Network   Ethereum Mainnet", "Amount    at least", "Send to"} {
 		if !strings.Contains(ui.payments[0], label) {
 			t.Fatal("missing", label)
 		}

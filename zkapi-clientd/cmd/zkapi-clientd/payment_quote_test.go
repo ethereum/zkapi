@@ -55,7 +55,7 @@ func TestPaymentQuoteShowsRoundedMinimumAndUSDSelection(t *testing.T) {
 	q.ShortfallWei = "0"
 	out.Reset()
 	printPaymentQuote(&out, q, "zkapi-clientd fund")
-	if !strings.Contains(out.String(), "no top-up is needed") || strings.Contains(out.String(), "Payment URI:") {
+	if !strings.Contains(out.String(), "no top-up is needed") || strings.Contains(out.String(), "Wallet link:") {
 		t.Fatal("optional buffer was presented as a required payment")
 	}
 }

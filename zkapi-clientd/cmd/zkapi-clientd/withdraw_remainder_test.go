@@ -85,9 +85,24 @@ func TestRemainderAfterAPayoutWithdrawal(t *testing.T) {
 			if test.want != "" && !strings.Contains(u.String(), test.want) {
 				t.Fatalf("missing %q in %s", test.want, u.String())
 			}
-			if !strings.Contains(u.String(), "Withdrawal complete: 0.000095971000000000 ETH reached") {
+			if !strings.Contains(u.String(), "Withdrawal complete: 0.000095971 ETH reached") {
 				t.Fatalf("the private withdrawal's result was not shown: %s", u.String())
 			}
 		})
+	}
+}
+
+// Fees that drift up between the card and the Enter press stay within the
+// shown cap, so the user is not asked again (0.00000017 → 0.00000027 ETH).
+func TestReturnFeeCapAbsorbsSmallFeeRises(t *testing.T) {
+	q := zkapi.AddressPaymentQuote{FeeReserveWei: "170000000000", BalanceWei: "5327000000000"}
+	if got := returnFeeCapWei(q); got != "340000000000" {
+		t.Fatalf("cap %s", got)
+	}
+	if weiAbove("270000000000", returnFeeCapWei(q)) || !weiAbove("350000000000", returnFeeCapWei(q)) {
+		t.Fatal("a rise within the shown cap must not ask again; one beyond it must")
+	}
+	if got := returnFloorWei(q); got != "4987000000000" {
+		t.Fatalf("floor %s", got)
 	}
 }
